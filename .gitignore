@@ -1,0 +1,36 @@
+# Secrets & personal data
+.env
+credentials.json
+token.json
+*.token.json
+jarvis_config.json
+ObsidianVault/
+
+# Installer artifacts
+unins000.exe
+unins000.dat
+
+# Python
+__pycache__/
+*.pyc
+venv/
+*.egg-info/
+
+# Logs & runtime data
+*.log
+logs/
+jarvis_conversations.json
+jarvis_memoire.json
+jarvis_tts_quota.json
+jarvis_cache/
+.jarvis_cache_version
+
+# Node / frontend build
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,32 @@
+{
+    "user_name": "",
+    "user_age": "",
+    "custom_apps": [],
+    "image_search_engine": "serpapi",
+    "mic_device_index": 1,
+    "user_city": "",
+    "mic_dynamic_sensitivity": true,
+    "mic_sensitivity": 300,
+    "ha_custom_entities": {
+        "lumieres": [],
+        "prises": [],
+        "capteurs": []
+    },
+    "musique_lien": "",
+    "playlist_10h_lien": "",
+    "playlist_phonk_lien": "",
+    "reminders": [],
+    "obsidian_vault_path": "",
+    "wake_word": "jarvis",
+    "voice": "male",
+    "orb_style": "default",
+    "show_clock_hud": true,
+    "camera_device_index": null,
+    "camera_device_id": "",
+    "camera_device_label": "",
+    "preferred_brain": "auto",
+    "recherche_toujours_active": false,
+    "av_live_protection": false,
+    "user_lat": 0,
+    "user_lon": 0
+}
