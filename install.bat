@@ -343,7 +343,9 @@ if not exist ".env" (
     ) > ".env"
 )
 
-:: 10. Personnalisation du Prénom
+:: 10. Personnalisation du Prénom (deja fait par l'installeur graphique ?)
+if exist ".installer_setup_done" goto skip_name
+
 echo.
 echo ------------------------------------------------------
 echo  PERSONNALISATION DE VOTRE IA

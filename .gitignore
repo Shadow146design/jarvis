@@ -9,6 +9,8 @@ ObsidianVault/
 # Installer artifacts
 unins000.exe
 unins000.dat
+Output/
+.installer_setup_done
 
 # Python
 __pycache__/
