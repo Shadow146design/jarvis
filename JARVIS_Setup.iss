@@ -8,8 +8,8 @@
 
 #define MyAppName "J.A.R.V.I.S"
 #define MyAppVersion "1.0"
-#define MyAppPublisher "TechEnClair"
-#define MyAppURL "https://www.techenclair.fr"
+#define MyAppPublisher "Shadow"
+#define MyAppURL "https://www.shadow.fr"
 
 [Setup]
 AppName={#MyAppName}

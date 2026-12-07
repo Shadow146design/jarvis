@@ -526,7 +526,7 @@
       </div>
       <div id="boot-logo-text">J.A.R.V.I.S</div>
       <div id="boot-logo-sub">JUST A RATHER VERY INTELLIGENT SYSTEM</div>
-      <div id="boot-logo-version">CORE v8.5 &nbsp;·&nbsp; BUILD TECHENCLAIR &nbsp;·&nbsp; <span id="boot-build-year"></span></div>
+      <div id="boot-logo-version">CORE v8.5 &nbsp;·&nbsp; BUILD SHADOW &nbsp;·&nbsp; <span id="boot-build-year"></span></div>
     </div>
 
     <!-- Separator -->
@@ -555,7 +555,7 @@
     <!-- Bottom status bar -->
     <div id="boot-statusbar">
       <span id="boot-status-text">DÉMARRAGE EN COURS...</span>
-      <span id="boot-statusbar-right">www.techenclair.fr</span>
+      <span id="boot-statusbar-right">www.shadow.fr</span>
     </div>
   </div>
 
@@ -710,7 +710,7 @@
   <div id="update-banner">SYSTEM_UPDATE_AVAILABLE</div>
 
   <div id="assistant-label">J.A.R.V.I.S <span style="font-size:10px;opacity:0.5;margin-left:10px;font-weight:normal;">by
-      www.techenclair.fr</span></div>
+      www.shadow.fr</span></div>
 
   <div id="keyboard-hud"
     style="display:none;position:fixed;bottom:275px;left:50%;transform:translateX(-50%);z-index:200;width:85%;max-width:600px;pointer-events:auto;">
@@ -753,7 +753,7 @@
           <div class="cmd-cat-title">💬 COMMANDES GÉNÉRALES &amp; IDENTITÉ</div>
           <div class="cmd-grid">
             <div class="cmd-item"><span class="cmd-text">"Jarvis, que peux-tu faire ?"</span><span class="cmd-desc">Affiche le menu d'aide</span></div>
-            <div class="cmd-item"><span class="cmd-text">"Qui t'a créé ?"</span><span class="cmd-desc">Présente ton créateur TechEnClair</span></div>
+            <div class="cmd-item"><span class="cmd-text">"Qui t'a créé ?"</span><span class="cmd-desc">Présente ton créateur Shadow et son collaborateur Mathys</span></div>
             <div class="cmd-item"><span class="cmd-text">"Quelle heure est-il ?"</span><span class="cmd-desc">Heure locale actuelle</span></div>
             <div class="cmd-item"><span class="cmd-text">"Quelle est la date d'aujourd'hui ?"</span><span class="cmd-desc">Date du jour</span></div>
             <div class="cmd-item"><span class="cmd-text">"Raconte-moi une blague"</span><span class="cmd-desc">Blague aléatoire</span></div>
@@ -1151,8 +1151,8 @@
       style="position:absolute;top:14px;left:20px;z-index:20;color:rgba(0,229,255,.7);font-family:'Courier New',monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;pointer-events:none;line-height:1.8;">
       <div style="font-size:20px;font-weight:bold;letter-spacing:5px;margin-bottom:5px;">J.A.R.V.I.S</div>
       <div style="font-size:10px;letter-spacing:3px;opacity:0.7;margin-bottom:10px;">SYSTÈME DE NAVIGATION</div>
-      <div style="font-size:9px;letter-spacing:1px;opacity:0.5;">by www.techenclair.fr</div>
-      <div style="font-size:9px;letter-spacing:1px;opacity:0.5;">TIKTOK : TECHENCLAIR</div>
+      <div style="font-size:9px;letter-spacing:1px;opacity:0.5;">by www.shadow.fr</div>
+      <div style="font-size:9px;letter-spacing:1px;opacity:0.5;">TIKTOK : SHADOW</div>
     </div>
     <div
       style="position:absolute;top:14px;right:20px;text-align:right;z-index:20;color:rgba(0,229,255,.7);font-family:'Courier New',monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;pointer-events:none;line-height:1.8;">
@@ -1352,6 +1352,17 @@
           2. Activez <strong>"Autoriser les applications à accéder à votre microphone"</strong>.<br>
           3. Activez également <strong>"Autoriser les applications de bureau à accéder à votre microphone"</strong>.<br>
           4. Vérifiez que votre microphone est bien connecté et configuré par défaut.
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <label for="settings-speaker">SORTIE AUDIO (HAUT-PARLEUR / CASQUE)</label>
+        <select id="settings-speaker">
+          <option value="">-- Périphérique par défaut --</option>
+        </select>
+        <div id="speaker-unavailable-warning" style="display:none;margin-top:6px;padding:8px 10px;background:rgba(255,80,80,0.12);border:1px solid rgba(255,80,80,0.4);border-radius:6px;color:#ff6b6b;font-size:11px;line-height:1.5;">
+          ⚠ <strong>Pygame non installé</strong> — la voix de JARVIS est désactivée.<br>
+          Pour le corriger : relancez <code>install.bat</code> en administrateur.
         </div>
       </div>
 
@@ -1593,10 +1604,10 @@
 
       <!-- ══ LIENS ══════════════════════════════════════════════ -->
       <div class="settings-links">
-        <a class="settings-link-btn" href="https://www.techenclair.fr/" target="_blank">&#127760; Site Web</a>
-        <a class="settings-link-btn paypal" href="https://www.paypal.com/paypalme/TechEnClair?country.x=FR&locale.x=fr_FR" target="_blank">&#10084; Soutenir</a>
+        <a class="settings-link-btn" href="https://www.shadow.fr/" target="_blank">&#127760; Site Web</a>
+        <a class="settings-link-btn paypal" href="https://www.paypal.com/paypalme/Shadow?country.x=FR&locale.x=fr_FR" target="_blank">&#10084; Soutenir</a>
         <a class="settings-link-btn discord" href="https://discord.gg/TGpxArpNcE" target="_blank">&#128172; Discord</a>
-        <a class="settings-link-btn tiktok" href="https://www.tiktok.com/@techenclair" target="_blank">&#9654; TikTok</a>
+        <a class="settings-link-btn tiktok" href="https://www.tiktok.com/@shadow" target="_blank">&#9654; TikTok</a>
       </div>
     </div>
   </div>

@@ -5,7 +5,7 @@ cd /d "%~dp0\.."
 :: ======================================================
 ::  J.A.R.V.I.S - Installation des dependances
 ::  Appele par l'installateur Inno Setup
-::  Site : www.techenclair.fr
+::  Site : www.shadow.fr
 :: ======================================================
 
 set "ERRORS=0"
@@ -171,7 +171,7 @@ echo [6/6] Generation du fichier de lancement 'DEMARRER_JARVIS.bat'...
 (
 echo @echo off
 echo chcp 65001 ^>nul 2^>^&1
-echo TITLE J.A.R.V.I.S - www.techenclair.fr
+echo TITLE J.A.R.V.I.S - www.shadow.fr
 echo COLOR 0B
 echo cd /d "%%~dp0"
 echo.

@@ -71,6 +71,7 @@ const appDetectBtn = document.getElementById("app-detect-btn") as HTMLButtonElem
 const appDetectSelect = document.getElementById("app-detect-select") as HTMLSelectElement;
 const settingsSaveBtn = document.getElementById("settings-save-btn") as HTMLButtonElement;
 const settingsMicEl = document.getElementById("settings-mic") as HTMLSelectElement;
+const settingsSpeakerEl = document.getElementById("settings-speaker") as HTMLSelectElement;
 const settingsOrbStyleEl = document.getElementById("settings-orb-style") as HTMLSelectElement;
 const settingsShowClockHudEl = document.getElementById("settings-show-clock-hud") as HTMLInputElement;
 const orbClockHudEl = document.getElementById("orb-clock-hud") as HTMLDivElement;
@@ -515,6 +516,26 @@ function connect(): void {
           
           const micWarnEl = document.getElementById("mic-pyaudio-warning");
           if (micWarnEl) micWarnEl.style.display = "none";
+        }
+        // Populate speaker (audio output) list
+        const speakerWarnEl = document.getElementById("speaker-unavailable-warning");
+        if (settings.pygame_available === false) {
+          settingsSpeakerEl.innerHTML = '<option value="" disabled>⚠ Pygame non installé — voix désactivée</option>';
+          settingsSpeakerEl.disabled = true;
+          if (speakerWarnEl) speakerWarnEl.style.display = "block";
+        } else {
+          settingsSpeakerEl.disabled = false;
+          settingsSpeakerEl.innerHTML = '<option value="">-- Périphérique par défaut --</option>';
+          if (settings.speaker_list && Array.isArray(settings.speaker_list)) {
+            (settings.speaker_list as string[]).forEach(name => {
+              const opt = document.createElement("option");
+              opt.value = name;
+              opt.textContent = name;
+              if (name === settings.speaker_device_name) opt.selected = true;
+              settingsSpeakerEl.appendChild(opt);
+            });
+          }
+          if (speakerWarnEl) speakerWarnEl.style.display = "none";
         }
         if (settings.custom_apps) {
           currentCustomApps = settings.custom_apps;
@@ -1818,6 +1839,7 @@ document.getElementById("holo-close-btn")?.addEventListener("click", _closeHolo)
 
 function saveAllSettings() {
   const micVal = settingsMicEl.value;
+  const speakerVal = settingsSpeakerEl.value;
   const orbStyleVal = settingsOrbStyleEl.value;
   const showClockHudVal = settingsShowClockHudEl.checked;
   const selectedIndex = settingsCameraEl ? settingsCameraEl.selectedIndex : 0;
@@ -1829,6 +1851,7 @@ function saveAllSettings() {
     user_age: settingsAgeEl.value.trim(),
     user_city: settingsCityEl.value.trim(),
     mic_device_index: micVal !== "" ? parseInt(micVal, 10) : null,
+    speaker_device_name: speakerVal !== "" ? speakerVal : null,
     mic_dynamic_sensitivity: settingsMicDynamicEl.checked,
     mic_sensitivity: parseInt(settingsMicSensEl.value, 10),
     custom_apps: currentCustomApps,

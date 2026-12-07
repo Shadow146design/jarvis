@@ -1,12 +1,12 @@
 @echo off
 SETLOCAL EnableDelayedExpansion
-TITLE J.A.R.V.I.S - Installation Automatique (www.techenclair.fr)
+TITLE J.A.R.V.I.S - Installation Automatique (www.shadow.fr)
 COLOR 0A
 cd /d "%~dp0"
 
 echo ======================================================
 echo           INSTALLATION DE J.A.R.V.I.S
-echo           Site : www.techenclair.fr
+echo           Site : www.shadow.fr
 echo ======================================================
 echo.
 
@@ -97,7 +97,7 @@ echo [INFO] Seuls les elements [A INSTALLER] seront traites.
 echo [INFO] Taille approximative max : ~1.5 Go
 echo.
 echo ------------------------------------------------------
-echo  Soutenir TechEnClair : https://www.paypal.com/paypalme/TechEnClair
+echo  Soutenir Shadow : https://www.paypal.com/paypalme/Shadow
 echo ------------------------------------------------------
 echo ======================================================
 
@@ -298,7 +298,7 @@ echo [SYSTEME] Generation du fichier de lancement 'DEMARRER_JARVIS.bat'...
 (
 echo @echo off
 echo chcp 65001 ^>nul 2^>^&1
-echo TITLE J.A.R.V.I.S - www.techenclair.fr
+echo TITLE J.A.R.V.I.S - www.shadow.fr
 echo COLOR 0B
 echo cd /d "%%~dp0"
 echo.
@@ -416,10 +416,10 @@ echo.
 echo ------------------------------------------------------
 echo  Soutenir le projet JARVIS :
 echo  Si tu aimes mon travail, tu peux m'offrir un cafe ici :
-echo  https://www.paypal.com/paypalme/TechEnClair
+echo  https://www.paypal.com/paypalme/Shadow
 echo ------------------------------------------------------
 echo.
-echo Aide et support : www.techenclair.fr
+echo Aide et support : www.shadow.fr
 echo ======================================================
 pause
 

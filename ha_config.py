@@ -2,7 +2,7 @@
 #  ha_config.py — Configuration Home Assistant & Météo
 #  Personnalisez CE fichier selon votre installation domotique
 #  Ne touchez pas main2.py pour la domotique, tout est ici.
-#  Site : www.techenclair.fr
+#  Site : www.shadow.fr
 # ============================================================
 
 import os
@@ -127,7 +127,7 @@ PIECES_CAPTEURS = {
     "exterieur"    : "sensor.temperature_exterieure",
     "dehors"       : "sensor.temperature_exterieure",
     "consommation" : "sensor.lixee_zlinky_tic_puissance_apparente",
-    "tiktok"       : "sensor.tiktok_followers_techenclair",
+    "tiktok"       : "sensor.tiktok_followers_shadow",
     "oeufs"        : "input_select.ramassage_des_oeufs",
 }
 

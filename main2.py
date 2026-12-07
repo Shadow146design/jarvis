@@ -1729,7 +1729,7 @@ _WEBVIEW_WINDOW = None  # référence globale à la fenêtre pywebview
 
 # --- CONFIGURATION VERSION & MAJ ---
 CURRENT_VERSION = "8.5"
-UPDATE_JSON_URL = "https://www.techenclair.fr/updates/jarvis_update.json"
+UPDATE_JSON_URL = "https://www.shadow.fr/updates/jarvis_update.json"
 DERNIERE_MAJ_INFO = None  # Stocke l'info si une MAJ est détectée
 
 # Chargement des variables d'environnement
@@ -1904,11 +1904,10 @@ def recharger_clients_ia():
 # Lancement initial des clients
 recharger_clients_ia()
 
-# Liste vérifiée le 07/09/2026 via client.models.list() + test generate_content réel :
-# gemini-2.5-flash / gemini-2.5-flash-lite / gemini-2.5-pro renvoient 404 ("no longer
-# available to new users"), gemini-1.5-flash et gemini-2.0-flash-exp n'existent plus
-# du tout pour cette clé. Remplacés par leurs équivalents actuels et fonctionnels.
-MODELS_LIST     = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.1-pro-preview"]
+# Liste vérifiée le 07/12/2026 en conditions réelles : gemini-3.5-flash timeout
+# systématiquement (12s perdues à chaque question) alors que gemini-3.5-flash-lite
+# répond instantanément — remis en tête de liste pour éliminer cette latence.
+MODELS_LIST     = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.1-pro-preview", "gemini-3.5-flash"]
 CHOSEN_MODEL    = MODELS_LIST[0]
 
 import builtins
@@ -2156,6 +2155,9 @@ async def ws_handler(websocket):
                         pass
                     config_data["mic_list"] = mic_list
                     config_data["pyaudio_available"] = _pyaudio_available
+                    # Ajouter la liste des sorties audio disponibles
+                    config_data["speaker_list"] = _lister_sorties_audio()
+                    config_data["pygame_available"] = pygame is not None
                     # Ajouter l'état Nemotron ASR
                     config_data["nemotron_asr_available"] = _nemotron_asr_ok
                     config_data["gpu_available"] = detecter_gpu_nvidia()
@@ -2894,7 +2896,25 @@ async def ws_handler(websocket):
                             print(f"[WEB] Changement micro appliqué → de {ancien_mic_idx} à {new_mic_idx}")
                         else:
                             print("[WEB] Index micro identique — pas de rechargement requis.")
-                    
+
+                    # Rechargement sortie audio uniquement si le périphérique a réellement changé
+                    if "speaker_device_name" in settings:
+                        new_speaker = settings["speaker_device_name"] or None
+                        ancien_speaker = config_data.get("speaker_device_name", None)
+                        if new_speaker != ancien_speaker:
+                            _sauvegarder_config({"speaker_device_name": new_speaker})
+                            try:
+                                if pygame:
+                                    if pygame.mixer.get_init():
+                                        pygame.mixer.quit()
+                                    _mixer_kwargs = {"frequency": 44100, "size": -16, "channels": 2, "buffer": 2048}
+                                    if new_speaker:
+                                        _mixer_kwargs["devicename"] = new_speaker
+                                    pygame.mixer.init(**_mixer_kwargs)
+                                print(f"[WEB] Sortie audio changée -> {new_speaker or 'par défaut'}")
+                            except Exception as e:
+                                print(f"[WEB] Erreur changement sortie audio : {e}")
+
                     print("[WEB] Parametres mis a jour avec succes.")
             except Exception as e:
                 print(f"[WEB] Erreur traitement message : {e}")
@@ -3491,6 +3511,17 @@ def init_mixer():
     if pygame and not pygame.mixer.get_init():
         pygame.mixer.init()
 
+def _lister_sorties_audio():
+    """Retourne la liste des périphériques de sortie audio disponibles (noms SDL)."""
+    if not pygame:
+        return []
+    try:
+        from pygame._sdl2 import audio as _sdl2_audio
+        return list(_sdl2_audio.get_audio_device_names(False))
+    except Exception as e:
+        print(f"[AUDIO] Impossible de lister les sorties audio : {e}")
+        return []
+
 # [Doublon de parler() supprimé pour éviter les conflits de nom et centraliser la logique sentence-by-sentence]
 
 def reponse_locale(texte):
@@ -3573,17 +3604,17 @@ def reponse_locale(texte):
         rep = random.choice([
             "Vous me flattez, Kylian. Mais je dois admettre que c'est mérité.",
             "Merci ! J'ai été programmé pour l'excellence. Il semble que ça fonctionne.",
-            "C'est très aimable à vous. TechEnClair sera ravi de l'entendre.",
+            "C'est très aimable à vous. Shadow sera ravi de l'entendre.",
         ])
         return rep
 
     # ── Identité JARVIS ──────────────────────────────────────────────────────
     if any(m in t for m in ["qui es-tu", "ton nom", "t'appelle comment", "quelle est ton identité", "c'est quoi jarvis"]):
-        return "Je suis JARVIS — Just A Rather Very Intelligent System. Votre assistant personnel conçu par TechEnClair pour vous simplifier la vie au quotidien."
+        return "Je suis JARVIS — Just A Rather Very Intelligent System. Votre assistant personnel conçu par Shadow, avec son collaborateur Mathys, pour vous simplifier la vie au quotidien."
 
     # ── Créateur ─────────────────────────────────────────────────────────────
-    if any(m in t for m in ["ton créateur", "t'as créé", "qui t'a fait", "qui a fait jarvis", "qui est techenclair"]):
-        return "Mon créateur, c'est TechEnClair. Un développeur passionné qui m'a conçu de A à Z pour être l'assistant personnel ultime. Vous pouvez le retrouver sur techenclair.fr."
+    if any(m in t for m in ["ton créateur", "t'as créé", "qui t'a fait", "qui a fait jarvis", "qui est shadow"]):
+        return "Mon créateur, c'est Shadow, avec son collaborateur Mathys. Deux développeurs passionnés qui m'ont conçu de A à Z pour être l'assistant personnel ultime. Vous pouvez les retrouver sur shadow.fr."
 
     # ── ENREGISTREMENT LOCAL (Réflexe immédiat) ──────────────────────────────
     _triggers_save = ["enregistre que", "mémorise que", "note que", "rappelle-toi que"]
@@ -5275,14 +5306,14 @@ async def demander_ia(texte):
             return (
                 "Je suis bien en ligne Kylian, mais mes moteurs d'intelligence artificielle ne sont pas encore configurés. "
                 "Pour libérer tout mon potentiel, vous devez renseigner vos clés API dans le fichier .env. "
-                "Rendez-vous sur le site TechEnClair — vous y trouverez un guide complet pour les obtenir gratuitement. "
+                "Rendez-vous sur le site Shadow — vous y trouverez un guide complet pour les obtenir gratuitement. "
                 "En attendant, je reste disponible pour toutes vos commandes locales : domotique, heure, calculs, et bien plus encore !"
             )
         return (
             "Désolé Kylian, tous mes serveurs de réflexion sont actuellement surchargés ou en maintenance, "
             "et mes modèles locaux ne répondent pas non plus. "
             "Je reste disponible pour vos commandes domotiques et locales. "
-            "Si ce problème persiste, vérifiez vos clés API sur techenclair.fr."
+            "Si ce problème persiste, vérifiez vos clés API sur shadow.fr."
         )
     finally:
         is_thinking = False
@@ -6083,16 +6114,16 @@ async def resoudre_commandes_locales(texte):
     if any(q in t for q in _createur_questions):
         import random as _rnd
         _reponses_createur = [
-            "J'ai été créé par TechEnClair, Kylian. C'est grâce à lui que j'existe aujourd'hui.",
-            "Mon créateur, c'est TechEnClair. Il m'a conçu de A à Z pour être votre assistant personnel.",
-            "Je suis le fruit du travail de TechEnClair. Tout mon code, ma voix, mon intelligence, c'est lui.",
-            "TechEnClair est mon créateur. C'est lui qui m'a donné vie, et je dois dire qu'il a fait du bon boulot.",
-            "C'est TechEnClair qui m'a développé, Kylian. Un développeur passionné qui voulait créer l'assistant ultime.",
-            "Mon père numérique, c'est TechEnClair. Il m'a programmé avec passion pour vous aider au quotidien.",
-            "TechEnClair, Kylian. C'est le génie derrière mon existence. Vous pouvez le retrouver sur techenclair.fr.",
-            "Je suis né dans les lignes de code de TechEnClair. Sans lui, je ne serais qu'un écran noir.",
-            "TechEnClair m'a créé. C'est un développeur français qui a voulu rendre l'intelligence artificielle accessible à tous.",
-            "Mon créateur s'appelle TechEnClair. Il a mis tout son savoir-faire pour me construire, et je lui en suis reconnaissant.",
+            "J'ai été créé par Shadow et son collaborateur Mathys, Kylian. C'est grâce à eux que j'existe aujourd'hui.",
+            "Mes créateurs, c'est Shadow et Mathys. Ils m'ont conçu de A à Z pour être votre assistant personnel.",
+            "Je suis le fruit du travail de Shadow et de son collaborateur Mathys. Tout mon code, ma voix, mon intelligence, c'est eux.",
+            "Shadow, avec son collaborateur Mathys, est mon créateur. Ce sont eux qui m'ont donné vie, et je dois dire qu'ils ont fait du bon boulot.",
+            "C'est Shadow qui m'a développé, Kylian, avec son collaborateur Mathys. Deux développeurs passionnés qui voulaient créer l'assistant ultime.",
+            "Mes pères numériques, c'est Shadow et Mathys. Ils m'ont programmé avec passion pour vous aider au quotidien.",
+            "Shadow et son collaborateur Mathys, Kylian. Ce sont les génies derrière mon existence. Vous pouvez les retrouver sur shadow.fr.",
+            "Je suis né dans les lignes de code de Shadow et de Mathys. Sans eux, je ne serais qu'un écran noir.",
+            "Shadow m'a créé, avec son collaborateur Mathys. Deux développeurs français qui ont voulu rendre l'intelligence artificielle accessible à tous.",
+            "Mes créateurs s'appellent Shadow et Mathys. Ils ont mis tout leur savoir-faire pour me construire, et je leur en suis reconnaissant.",
         ]
         return _rnd.choice(_reponses_createur)
 
@@ -6556,12 +6587,12 @@ async def resoudre_commandes_locales(texte):
             if len(nom_demande) > 1:
                 import random as _rnd
                 _reponses_inconnu = [
-                    f"Désolé Kylian, mon créateur TechEnClair n'a pas encore ajouté \"{nom_demande}\" dans mes fonctionnalités. Mais vous pouvez l'ajouter vous-même gratuitement avec le logiciel Antigravity de chez Google.",
-                    f"Je ne connais pas \"{nom_demande}\" pour l'instant, Kylian. TechEnClair, mon développeur, n'a pas intégré cette fonction. Cependant, vous pouvez la créer facilement avec Antigravity de Google, c'est gratuit.",
-                    f"Hmm, \"{nom_demande}\" ne fait pas partie de mes compétences actuelles. Mon créateur TechEnClair pourra peut-être l'ajouter dans une future mise à jour. En attendant, essayez Antigravity de Google pour personnaliser vos commandes gratuitement.",
-                    f"\"{nom_demande}\" n'est pas dans ma base de données, Kylian. TechEnClair n'a pas encore programmé cette action. Bonne nouvelle : avec Antigravity de chez Google, vous pouvez l'ajouter vous-même sans frais.",
-                    f"Je ne suis pas encore capable d'ouvrir \"{nom_demande}\", Kylian. Mon créateur TechEnClair travaille constamment à m'améliorer. En attendant, le logiciel Antigravity de Google vous permet d'étendre mes fonctionnalités gratuitement.",
-                    f"Cette fonctionnalité n'a pas été ajoutée par TechEnClair, mon créateur. Mais ne vous inquiétez pas, Kylian, vous pouvez utiliser Antigravity de chez Google pour ajouter \"{nom_demande}\" gratuitement.",
+                    f"Désolé Kylian, mon créateur Shadow n'a pas encore ajouté \"{nom_demande}\" dans mes fonctionnalités. Mais vous pouvez l'ajouter vous-même gratuitement avec le logiciel Antigravity de chez Google.",
+                    f"Je ne connais pas \"{nom_demande}\" pour l'instant, Kylian. Shadow, mon développeur, n'a pas intégré cette fonction. Cependant, vous pouvez la créer facilement avec Antigravity de Google, c'est gratuit.",
+                    f"Hmm, \"{nom_demande}\" ne fait pas partie de mes compétences actuelles. Mon créateur Shadow pourra peut-être l'ajouter dans une future mise à jour. En attendant, essayez Antigravity de Google pour personnaliser vos commandes gratuitement.",
+                    f"\"{nom_demande}\" n'est pas dans ma base de données, Kylian. Shadow n'a pas encore programmé cette action. Bonne nouvelle : avec Antigravity de chez Google, vous pouvez l'ajouter vous-même sans frais.",
+                    f"Je ne suis pas encore capable d'ouvrir \"{nom_demande}\", Kylian. Mon créateur Shadow travaille constamment à m'améliorer. En attendant, le logiciel Antigravity de Google vous permet d'étendre mes fonctionnalités gratuitement.",
+                    f"Cette fonctionnalité n'a pas été ajoutée par Shadow, mon créateur. Mais ne vous inquiétez pas, Kylian, vous pouvez utiliser Antigravity de chez Google pour ajouter \"{nom_demande}\" gratuitement.",
                 ]
                 return _rnd.choice(_reponses_inconnu)
 
@@ -7297,7 +7328,7 @@ async def traiter_reponse_ia(texte_utilisateur, mobile_ws=None, _reponse_preconf
             elif action == "ha_tiktok":
                 entity_id = PIECES_CAPTEURS.get("tiktok")
                 followers = ha_get_etat(entity_id)
-                await parler(f"Tu as actuellement {followers} abonnés sur ton compte TikTok TechEnClair, Kylian. Félicitations !")
+                await parler(f"Tu as actuellement {followers} abonnés sur ton compte TikTok Shadow, Kylian. Félicitations !")
             elif action == "ha_oeufs":
                 entity_id = PIECES_CAPTEURS.get("oeufs")
                 # On récupère l'état (le dernier choix) et le moment de la modif
@@ -8007,8 +8038,8 @@ def ecouter():
         print("[JARVIS] Microphone : périphérique par défaut système")
 
     # -- Réglages de patience (Patience de l'écoute) --
-    r.pause_threshold        = 0.8  # Temps de silence autorisé (en s) avant de couper (ajusté pour un confort naturel et rapide)
-    r.non_speaking_duration  = 0.6  # Durée de silence minimale pour valider (ajusté pour un confort naturel et rapide)
+    r.pause_threshold        = 1.6  # Temps de silence autorisé (en s) avant de couper — 2.2 ajoutait trop de latence de réponse
+    r.non_speaking_duration  = 0.8  # Silence conservé en marge de l'enregistrement — évite de rogner le dernier mot
     r.energy_threshold       = 300  # Sensibilité au bruit
     r.dynamic_energy_threshold = True
 
@@ -8103,7 +8134,7 @@ def ecouter():
                         send_web_broadcast_sync({"action": "user_listening"})
 
                     envoyer_etat_reacteur("LISTEN")
-                    audio = r.listen(source, timeout=2, phrase_time_limit=15)
+                    audio = r.listen(source, timeout=2, phrase_time_limit=30)
                     
                     is_listening = False
                     send_web_broadcast_sync({"action": "set_state", "state": "thinking"})
@@ -8331,7 +8362,7 @@ def verifier_mises_a_jour():
                 DERNIERE_MAJ_INFO = {
                     "type": "update_available",
                     "version": remote_version,
-                    "url": data.get("download_url", "https://www.techenclair.fr/pages/jarvis.html"),
+                    "url": data.get("download_url", "https://www.shadow.fr/pages/jarvis.html"),
                     "changelog": data.get("changelog", "")
                 }
             else:
@@ -8404,7 +8435,15 @@ def start_ia():
 
 if pygame:
     pygame.init()
-    pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+    _speaker_cfg = _charger_config().get("speaker_device_name")
+    _mixer_kwargs = {"frequency": 44100, "size": -16, "channels": 2, "buffer": 2048}
+    if _speaker_cfg:
+        _mixer_kwargs["devicename"] = _speaker_cfg
+    try:
+        pygame.mixer.init(**_mixer_kwargs)
+    except Exception as e:
+        print(f"[AUDIO] Sortie '{_speaker_cfg}' indisponible ({e}) — utilisation du périphérique par défaut.")
+        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=2048)
 else:
     print("[INFO] Pygame absent — demarrage sans audio TTS.")
 
@@ -8702,7 +8741,7 @@ def main():
                 import ctypes
                 import os
                 # Groupement dans la barre des taches (detache de python.exe)
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TechEnClair.Jarvis.App")
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Shadow.Jarvis.App")
                 
                 # Remplacement de l'icone de la fenetre webview
                 hwnd = ctypes.windll.user32.FindWindowW(None, "J.A.R.V.I.S")
