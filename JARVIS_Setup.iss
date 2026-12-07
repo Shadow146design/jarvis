@@ -84,6 +84,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
+  TemplateA: AnsiString;
   Template, Voice: String;
 begin
   if CurStep = ssPostInstall then
@@ -93,13 +94,14 @@ begin
     else
       Voice := 'male';
 
-    LoadStringFromFile(ExpandConstant('{app}\jarvis_config.example.json'), Template);
+    LoadStringFromFile(ExpandConstant('{app}\jarvis_config.example.json'), TemplateA);
+    Template := String(TemplateA);
     StringChangeEx(Template, '"user_name": ""', '"user_name": "' + JsonEscape(InfoPage.Values[0]) + '"', False);
     StringChangeEx(Template, '"user_age": ""', '"user_age": "' + JsonEscape(InfoPage.Values[1]) + '"', False);
     StringChangeEx(Template, '"user_city": ""', '"user_city": "' + JsonEscape(InfoPage.Values[2]) + '"', False);
     StringChangeEx(Template, '"wake_word": "jarvis"', '"wake_word": "' + JsonEscape(LowerCase(InfoPage.Values[3])) + '"', False);
     StringChangeEx(Template, '"voice": "male"', '"voice": "' + Voice + '"', False);
-    SaveStringToFile(ExpandConstant('{app}\jarvis_config.json'), Template, False);
+    SaveStringToFile(ExpandConstant('{app}\jarvis_config.json'), AnsiString(Template), False);
 
     if not FileExists(ExpandConstant('{app}\.env')) then
       FileCopy(ExpandConstant('{app}\.env.example'), ExpandConstant('{app}\.env'), False);
