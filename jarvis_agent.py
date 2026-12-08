@@ -84,7 +84,7 @@ class JarvisAgent:
             f"\n\nTu es connecte a Home Assistant, la domotique de {USER_NAME}. "
             f"Quand {USER_NAME} parle de lumieres, prises, chauffage, temperature, "
             "scenes ou alarme, tu DOIS generer une commande JSON. "
-            "Pour CES demandes domotiques UNIQUEMENT, reponds avec le JSON."\n
+            "Pour CES demandes domotiques UNIQUEMENT, reponds avec le JSON.\n"
         )
         return base
 

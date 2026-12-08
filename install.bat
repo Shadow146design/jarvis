@@ -10,17 +10,15 @@ echo           Site : www.shadow.fr
 echo ======================================================
 echo.
 
-:: 1. Vérification des droits Administrateur
-net session >nul 2>&1
-if %errorLevel% neq 0 (
-    echo [^!] ATTENTION : Ce script n'est pas lance en tant qu'Administrateur.
-    echo [^!] Pour une installation sans erreurs, il est VIVEMENT recommande de :
-    echo     - Faire un clic droit sur 'install.bat'
-    echo     - Choisir 'Executer en tant qu'administrateur'
-    echo.
-    pause
-    exit /b
-)
+:: 1. Mode d'installation : utilisateur courant, AUCUN droit administrateur requis.
+::    Python et Node.js sont installes dans le profil utilisateur (%LOCALAPPDATA%\Programs).
+::    Option : "install.bat /auto" = installation sans aucune pause (mode silencieux).
+set "AUTO="
+if /i "%~1"=="/auto" set "AUTO=1"
+
+set "USER_PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+set "USER_NODE_DIR=%LOCALAPPDATA%\Programs\nodejs"
+if exist "%USER_NODE_DIR%\npm.cmd" set "PATH=%USER_NODE_DIR%;%PATH%"
 
 :: 1b. Analyse du système (Détection dynamique)
 echo [SYSTEME] Analyse de votre configuration...
@@ -52,6 +50,7 @@ if "!CHROME_STATUS!"=="NON" (
 
 :: Détection versions
 python --version >nul 2>&1 && set "PY_STATUS=[DEJA PRESENT]"
+if exist "%USER_PY%" set "PY_STATUS=[DEJA PRESENT]"
 where npm >nul 2>&1 && set "NODE_STATUS=[DEJA PRESENT]"
 if exist "venv" set "VENV_STATUS=[DEJA PRESENT]"
 if exist "frontend\node_modules" set "WEB_STATUS=[DEJA PRESENT]"
@@ -84,7 +83,7 @@ if "!ROOT_STATUS!"=="NON" (
     echo 3. Relancez-le depuis ce dossier.
     echo.
     echo L'installation ne peut pas continuer ici.
-    pause
+    if not defined AUTO pause
     exit /b
 )
 
@@ -104,8 +103,10 @@ echo ======================================================
 
 echo.
 echo.
-echo Appuyez sur [ENTREE] pour lancer les etapes manquantes...
-pause >nul
+if not defined AUTO (
+    echo Appuyez sur [ENTREE] pour lancer les etapes manquantes...
+    pause >nul
+)
 
 echo.
 echo [SYSTEME] Debut des operations...
@@ -117,23 +118,34 @@ python --version >nul 2>&1 && set "PYTHON_CMD=python"
 if not defined PYTHON_CMD (
     py --version >nul 2>&1 && set "PYTHON_CMD=py"
 )
+if not defined PYTHON_CMD (
+    if exist "%USER_PY%" set "PYTHON_CMD=%USER_PY%"
+)
 
 if not defined PYTHON_CMD (
     echo [SYSTEME] Python est introuvable. Telechargement de Python 3.12...
-    powershell -Command "Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.3/python-3.12.3-amd64.exe' -OutFile 'python_installer.exe'"
-    echo [SYSTEME] Installateur telecharge. Lancement...
-    echo [IMPORTANT] COCHEZ BIEN LA CASE 'ADD PYTHON TO PATH' AU DEBUT ^!
-    start /wait python_installer.exe
-    del python_installer.exe
-    echo [SYSTEME] Python doit être installe maintenant. Veuillez RELANCER ce fichier install.bat.
-    pause && exit /b
+    powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.3/python-3.12.3-amd64.exe' -OutFile '%TEMP%\python_installer.exe' -UseBasicParsing"
+    if not exist "%TEMP%\python_installer.exe" (
+        echo [^!] Echec du telechargement de Python. Verifiez votre connexion internet.
+        if not defined AUTO pause
+        exit /b 1
+    )
+    echo [SYSTEME] Installation de Python 3.12 pour l'utilisateur courant ^(sans admin^)...
+    "%TEMP%\python_installer.exe" /quiet InstallAllUsers=0 PrependPath=1 Include_launcher=0 Include_test=0 TargetDir="%LOCALAPPDATA%\Programs\Python\Python312"
+    del "%TEMP%\python_installer.exe" 2>nul
+    if not exist "%USER_PY%" (
+        echo [^!] L'installation de Python a echoue.
+        if not defined AUTO pause
+        exit /b 1
+    )
+    set "PYTHON_CMD=%USER_PY%"
 )
 
-echo [SYSTEME] Python detecte : 
-%PYTHON_CMD% --version
+echo [SYSTEME] Python detecte :
+"%PYTHON_CMD%" --version
 
 :: Validation de la version Python (3.10 minimum requis, 3.13 experimental)
-for /f "tokens=2 delims= " %%V in ('%PYTHON_CMD% --version 2^>^&1') do set "PY_VER=%%V"
+for /f "tokens=2 delims= " %%V in ('call "%PYTHON_CMD%" --version 2^>^&1') do set "PY_VER=%%V"
 for /f "tokens=1,2 delims=." %%A in ("%PY_VER%") do (
     set "PY_MAJOR=%%A"
     set "PY_MINOR=%%B"
@@ -160,21 +172,27 @@ if !PY_MAJOR! LSS 3 (
 :: 3. Détection / Installation de Node.js
 where npm >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [SYSTEME] Node.js est manquant. Telechargement...
-    powershell -Command "Invoke-WebRequest -Uri 'https://nodejs.org/dist/v20.12.2/node-v20.12.2-x64.msi' -OutFile 'node_installer.msi'"
-    echo [SYSTEME] Installation de Node.js en cours...
-    start /wait node_installer.msi
-    del node_installer.msi
-    echo [SYSTEME] Node.js installe (un redemarrage de l'ordinateur peut être requis si npm n'est toujours pas detecte^).
+    echo [SYSTEME] Node.js est manquant. Telechargement ^(version portable, sans admin^)...
+    powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -Uri 'https://nodejs.org/dist/v20.12.2/node-v20.12.2-win-x64.zip' -OutFile '%TEMP%\node.zip' -UseBasicParsing"
+    if exist "%TEMP%\node.zip" (
+        echo [SYSTEME] Installation de Node.js dans %USER_NODE_DIR%...
+        powershell -NoProfile -Command "$d='%LOCALAPPDATA%\Programs'; Expand-Archive -Path '%TEMP%\node.zip' -DestinationPath $d -Force; if (Test-Path '%USER_NODE_DIR%') { Remove-Item '%USER_NODE_DIR%' -Recurse -Force }; Rename-Item (Join-Path $d 'node-v20.12.2-win-x64') 'nodejs'; $p=[Environment]::GetEnvironmentVariable('Path','User'); if (-not $p) { $p='' }; if ($p -notlike '*%USER_NODE_DIR%*') { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';%USER_NODE_DIR%').TrimStart(';'), 'User') }"
+        del "%TEMP%\node.zip" 2>nul
+        set "PATH=%USER_NODE_DIR%;%PATH%"
+        echo [OK] Node.js installe.
+    ) else (
+        echo [^!] Echec du telechargement de Node.js. L'interface Web ne sera pas installee.
+    )
 )
 
 :: 4. Création de l'environnement virtuel
 if not exist "venv" (
     echo [SYSTEME] Preparation de l'environnement virtuel (venv^)...
     "%PYTHON_CMD%" -m venv venv
-    if %errorlevel% neq 0 (
+    if !errorlevel! neq 0 (
         echo [^!] Erreur lors de la creation du venv. Verifiez vos droits.
-        pause && exit /b
+        if not defined AUTO pause
+        exit /b 1
     )
 )
 
@@ -247,7 +265,7 @@ echo [SYSTEME] Installation de Pygame (wheel pre-compile)...
 if !errorlevel! neq 0 (
     echo [AVERTISSEMENT] Pygame wheel introuvable pour cette version de Python.
     echo [SYSTEME] Tentative avec une version compatible...
-    "%V_PY%" -m pip install pygame>=2.5.0 --only-binary :all:
+    "%V_PY%" -m pip install "pygame>=2.5.0" --only-binary :all:
     if !errorlevel! neq 0 (
         echo [INFO] Pygame n'a pas pu etre installe. JARVIS fonctionnera sans son audio.
     )
@@ -263,7 +281,7 @@ if !errorlevel! neq 0 (
         echo [INFO] PyAudio n'a pas pu etre installe nativement.
         if defined PY_IS_313_PLUS (
             echo [SYSTEME] Python 3.13+ detecte : installation de audioop-lts comme remplacement...
-            "%V_PY%" -m pip install audioop-lts>=0.2.1 --quiet
+            "%V_PY%" -m pip install "audioop-lts>=0.2.1" --quiet
             if !errorlevel! equ 0 (
                 echo [OK] audioop-lts installe. SpeechRecognition restera fonctionnel.
             ) else (
@@ -318,12 +336,10 @@ echo             ou si le dossier d'installation a ete deplace.
 echo =====================================================================
 echo.
 echo Nous allons tenter de le reparer automatiquement en reinstallant
-echo les composants requis via install.bat en mode Administrateur.
-echo.
-echo Veuillez autoriser la demande d'elevation de droits UAC...
+echo les composants requis via install.bat ^(aucun droit admin requis^).
 echo.
 echo pause
-echo powershell -Command "Start-Process -FilePath '%%~dp0install.bat' -WorkingDirectory '%%~dp0' -Verb RunAs"
+echo call "%%~dp0install.bat"
 echo exit /b
 ) > "DEMARRER_JARVIS.bat"
 
@@ -345,6 +361,7 @@ if not exist ".env" (
 
 :: 10. Personnalisation du Prénom (deja fait par l'installeur graphique ?)
 if exist ".installer_setup_done" goto skip_name
+if defined AUTO goto skip_name
 
 echo.
 echo ------------------------------------------------------
@@ -421,5 +438,5 @@ echo ------------------------------------------------------
 echo.
 echo Aide et support : www.shadow.fr
 echo ======================================================
-pause
+if not defined AUTO pause
 
