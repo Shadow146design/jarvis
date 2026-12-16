@@ -22,6 +22,7 @@ function show(page) {
     || (page === "product" && n.dataset.page === "library")));
   $("main").scrollTop = 0;
   if (page === "admin") renderAdmin();
+  if (page === "supervision") startSup(); else stopSup();
 }
 document.querySelectorAll(".nav").forEach((n) => n.addEventListener("click", () => show(n.dataset.page)));
 $("mini-dl").addEventListener("click", () => show("downloads"));
@@ -179,6 +180,8 @@ function render() {
     $("s-repo").value = st.repo || ""; $("s-dir").value = st.install_dir || "";
     $("s-beta").checked = !!st.beta; $("s-auto").checked = st.auto_update !== false;
     $("s-token").value = st.has_token ? "********" : "";
+    $("s-label").value = st.poste_label || ""; $("s-fleet-url").value = st.fleet_url || "";
+    $("s-fleet-host").checked = st.fleet_host !== false;
   }
   $("about").textContent = `JARVIS Launcher v${st.launcher_version || "?"}`;
   if (S.page === "admin") renderAdminHeader();
@@ -234,6 +237,7 @@ async function saveSettings() {
   const r = await api("save_settings", {
     repo: $("s-repo").value, install_dir: $("s-dir").value, beta: $("s-beta").checked,
     auto_update: $("s-auto").checked, token: $("s-token").value,
+    poste_label: $("s-label").value, fleet_url: $("s-fleet-url").value, fleet_host: $("s-fleet-host").checked,
   });
   if (!r.ok) return toast(esc(r.error), "error");
   toast("Paramètres enregistrés.", "ok");
@@ -579,10 +583,87 @@ async function restoreModal(r) {
   };
 }
 
+/* ================= SUPERVISION ================= */
+let supTimer = null;
+function startSup() { renderSupervision(); if (!supTimer) supTimer = setInterval(() => renderSupervision(), 4000); }
+function stopSup() { if (supTimer) { clearInterval(supTimer); supTimer = null; } }
+
+const gaugeColor = (v) => v == null ? "#3a3a42" : v < 60 ? "#3ecf6e" : v < 85 ? "#ffb020" : "#ff5a52";
+function setGauge(id, v) {
+  const g = $(id), col = gaugeColor(v), deg = (v || 0) * 3.6;
+  g.style.background = `conic-gradient(${col} ${deg}deg, #2a2a30 0deg)`;
+  $(id + "-v").textContent = v == null ? "—" : v + " %";
+}
+function fmtBytes(n) {
+  if (!n) return "—";
+  const u = ["o", "Ko", "Mo", "Go", "To"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i >= 3 ? 1 : 0) + " " + u[i];
+}
+function seen(s) {
+  if (s < 60) return "il y a " + s + " s";
+  if (s < 3600) return "il y a " + Math.round(s / 60) + " min";
+  if (s < 86400) return "il y a " + Math.round(s / 3600) + " h";
+  return "il y a " + Math.round(s / 86400) + " j";
+}
+
+async function renderSupervision(manual) {
+  let d;
+  try { d = await api("get_supervision"); } catch (e) { return; }
+  if (S.page !== "supervision") return;
+  const me = d.self || {};
+  $("self-label").textContent = me.label || "Ce poste";
+  $("self-sub").textContent = `${me.host || ""} · ${me.user || ""}`;
+  $("self-ver").textContent = me.jarvis_installed ? (me.jarvis_version || "inconnue") : "non installé";
+  $("self-os").textContent = me.os || "—";
+  $("self-user").textContent = me.user || "—";
+  $("self-launcher").textContent = "v" + (me.launcher || "?");
+  const run = $("self-run");
+  run.textContent = me.jarvis_running ? "JARVIS en marche" : "JARVIS arrêté";
+  run.className = "pill " + (me.jarvis_running ? "green" : "");
+  setGauge("g-cpu", me.cpu); setGauge("g-ram", me.ram_pct); setGauge("g-disk", me.disk_pct);
+
+  const n = d.online_count || 0;
+  $("sup-count").textContent = `${n}/${d.total || 0}`;
+  $("nav-sup-count").textContent = n;
+  $("sup-sub").textContent = `${n} poste(s) en ligne sur ${d.total || 0} connu(s).`;
+  const host = d.hosting ? "Ce poste héberge le serveur de parc." : "";
+  $("server-line").innerHTML = d.server
+    ? `<span class="pill ${d.server_ok ? "green" : "red"}">${d.server_ok ? "Serveur joignable" : "Serveur injoignable"}</span>
+       <code>${esc(d.server)}</code> ${esc(host)}`
+    : '<span class="muted">Aucun serveur de parc configuré (Paramètres).</span>';
+
+  $("postes").innerHTML = (d.postes || []).map((p) => `
+    <div class="poste ${p.is_self ? "self" : ""} ${p.online ? "" : "off"}">
+      <div class="poste-head">
+        <span class="statut ${p.online ? "on" : ""}"></span>
+        <b>${esc(p.label || p.host || "Poste")}</b>
+        ${p.is_self ? '<span class="pill blue" style="margin-left:auto">ce poste</span>' : ""}
+      </div>
+      <small>${esc(p.host || "")} · ${esc(p.user || "")}</small>
+      <div class="poste-meta" style="margin-top:10px"><span>Processeur</span><b>${p.cpu == null ? "—" : p.cpu + " %"}</b></div>
+      <div class="mbar"><i style="width:${p.cpu || 0}%;background:${gaugeColor(p.cpu)}"></i></div>
+      <div class="poste-meta"><span>Mémoire ${p.ram_total ? "(" + fmtBytes(p.ram_used) + " / " + fmtBytes(p.ram_total) + ")" : ""}</span><b>${p.ram_pct == null ? "—" : p.ram_pct + " %"}</b></div>
+      <div class="mbar"><i style="width:${p.ram_pct || 0}%;background:${gaugeColor(p.ram_pct)}"></i></div>
+      <div class="poste-meta"><span>Disque</span><b>${p.disk_pct == null ? "—" : p.disk_pct + " %"}</b></div>
+      <div class="mbar"><i style="width:${p.disk_pct || 0}%;background:${gaugeColor(p.disk_pct)}"></i></div>
+      <div class="badges">
+        <span class="pill ${p.jarvis_running ? "green" : ""}">${p.jarvis_running ? "JARVIS en marche" : "JARVIS arrêté"}</span>
+        <span class="pill blue">${esc(p.jarvis_version || "—")}</span>
+        ${p.admin ? `<span class="pill orange">admin : ${esc(p.admin)}</span>` : ""}
+        <span class="pill">${esc(seen(p.seen_s || 0))}</span>
+      </div>
+    </div>`).join("") || '<p class="muted">Aucun poste pour le moment.</p>';
+}
+
 /* ---------------- demarrage ---------------- */
 async function init() {
   show("home");
   await refresh(true);
   setInterval(() => { if (!S.busy) refresh(true); }, 10 * 60 * 1000);
+  setInterval(async () => {  // compteur de postes en ligne, meme hors de la page
+    if (S.page === "supervision") return;
+    try { const d = await api("get_supervision"); $("nav-sup-count").textContent = d.online_count || 0; } catch (e) {}
+  }, 30000);
 }
 window.addEventListener("pywebviewready", init);

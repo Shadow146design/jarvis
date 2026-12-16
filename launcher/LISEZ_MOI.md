@@ -41,6 +41,19 @@ Dans **Administration > Versions publiées**, toutes les versions sont conservé
 | **Passer en beta / Rendre publique** | Change qui reçoit la version. |
 | **Travailler dessus** | Télécharge cette version dans un espace de travail pour repartir de ses idées. |
 
+## Supervision du parc
+
+L'onglet **Supervision** montre tous les postes qui utilisent JARVIS : état en ligne, version installée, si JARVIS tourne, et les jauges CPU / mémoire / disque en direct.
+
+Comment ça marche : chaque launcher envoie un « signe de vie » à un petit serveur. Par défaut, chaque poste héberge le sien en local (`127.0.0.1:8777`) et se voit donc lui-même.
+
+Pour voir **tous les postes ensemble** :
+1. Sur un poste « serveur » (allumé, par exemple le tien), laissez **Héberger le serveur de parc** activé, dans Paramètres. Notez son adresse IP locale (`ipconfig`).
+2. Sur les autres postes, dans Paramètres > **Adresse du serveur de parc**, mettez `http://IP-DU-SERVEUR:8777` et décochez l'hébergement.
+3. Donnez un **nom de poste** à chacun pour s'y retrouver.
+
+Cela marche sur un même réseau (bureau, maison). Entre deux réseaux différents, il faudrait ouvrir le port 8777 ou passer par un vrai serveur. Aucune donnée n'est envoyée à l'extérieur : tout reste entre vos postes.
+
 ### Mettre à jour le launcher lui-même
 1. Modifiez `launcher/`.
 2. Augmentez `LAUNCHER_VERSION` dans `jarvis_launcher.py` **et** `launcher_version` dans `.jarvis-launcher.json`.

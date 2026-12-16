@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-LAUNCHER_VERSION = "2.0.0"
+LAUNCHER_VERSION = "2.1.0"
 DEFAULT_REPO = "Shadow146design/jarvis"
 LAUNCHER_ASSET = "JARVIS_Launcher.exe"
 RULES_FILE = ".jarvis-launcher.json"
@@ -44,6 +44,8 @@ BACKUP_DIR = ".launcher_backup"
 REPORTS_DIR = "rapports"
 RETIRED_MARK = "<!-- jarvis:retiree -->"
 MAX_BACKUPS = 5
+FLEET_PORT = 8777
+DEFAULT_FLEET_URL = f"http://127.0.0.1:{FLEET_PORT}"
 
 LOCALAPPDATA = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
 CONFIG_DIR = os.path.join(LOCALAPPDATA, "JARVIS_Launcher")
@@ -726,6 +728,141 @@ class Publisher:
 # API exposee a l'interface (pywebview)
 # ----------------------------------------------------------------------------
 
+# ----------------------------------------------------------------------------
+# Supervision du parc (quels postes utilisent JARVIS, et leur etat)
+# ----------------------------------------------------------------------------
+# Chaque launcher envoie regulierement un "signe de vie" (heartbeat) a un petit
+# serveur. N'importe quel poste peut heberger ce serveur. Par defaut chaque
+# launcher heberge le sien sur 127.0.0.1 et s'y signale : il se voit donc
+# lui-meme. Pour voir plusieurs postes, ils pointent vers la meme adresse.
+
+import getpass
+import platform
+import socket
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    import psutil
+except Exception:
+    psutil = None
+
+MACHINE_ID = f"{uuid.getnode():012x}"
+ONLINE_WINDOW = 90  # secondes avant de considerer un poste hors ligne
+
+
+def _jarvis_running(install_dir):
+    if psutil:
+        try:
+            for p in psutil.process_iter(["cmdline"]):
+                if any("main2.py" in str(c) for c in (p.info.get("cmdline") or [])):
+                    return True
+        except Exception:
+            pass
+    for port in (5173, 8765):  # frontend Vite / websocket JARVIS
+        try:
+            with socket.create_connection(("127.0.0.1", port), 0.2):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def local_metrics():
+    m = {"cpu": None, "ram_pct": None, "ram_used": None, "ram_total": None,
+         "disk_pct": None, "disk_used": None, "disk_total": None}
+    if psutil:
+        try:
+            m["cpu"] = round(psutil.cpu_percent(interval=0.25))
+            vm = psutil.virtual_memory()
+            m.update(ram_pct=round(vm.percent), ram_used=vm.used, ram_total=vm.total)
+        except Exception:
+            pass
+    try:
+        du = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+        m.update(disk_pct=round(du.used / du.total * 100), disk_used=du.used, disk_total=du.total)
+    except Exception:
+        pass
+    return m
+
+
+def poste_record(cfg):
+    install = cfg.get("install_dir", DEFAULT_INSTALL_DIR)
+    st = load_json(os.path.join(install, STATE_FILE), {})
+    rec = {
+        "id": MACHINE_ID,
+        "label": (cfg.get("poste_label") or "").strip() or socket.gethostname(),
+        "host": socket.gethostname(),
+        "user": getpass.getuser(),
+        "os": platform.system() + " " + platform.release(),
+        "launcher": LAUNCHER_VERSION,
+        "jarvis_version": st.get("version"),
+        "jarvis_installed": os.path.isfile(os.path.join(install, "main2.py")),
+        "jarvis_running": _jarvis_running(install),
+        "admin": cfg.get("admin_login") or None,
+        "ts": time.time(),
+    }
+    rec.update(local_metrics())
+    return rec
+
+
+class FleetServer:
+    """Petit serveur HTTP (bibliotheque standard) qui collecte les heartbeats."""
+
+    def __init__(self, port=FLEET_PORT):
+        self.port = port
+        self.path = os.path.join(CONFIG_DIR, "parc.json")
+        self.store = {r["id"]: r for r in load_json(self.path, []) if isinstance(r, dict) and r.get("id")}
+        self._httpd = None
+
+    def start(self):
+        store, save_path = self.store, self.path
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj):
+                body = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path.startswith("/postes"):
+                    self._send(200, list(store.values()))
+                else:
+                    self._send(200, {"ok": True, "service": "jarvis-parc"})
+
+            def do_POST(self):
+                if not self.path.startswith("/heartbeat"):
+                    return self._send(404, {"ok": False})
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    rec = json.loads(self.rfile.read(n) or b"{}")
+                    if rec.get("id"):
+                        rec["ts"] = time.time()
+                        store[rec["id"]] = rec
+                        save_json(save_path, list(store.values()))
+                    self._send(200, {"ok": True})
+                except Exception as e:
+                    self._send(400, {"ok": False, "error": str(e)})
+
+        self._httpd = ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
+        threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        if self._httpd:
+            try:
+                self._httpd.shutdown()
+                self._httpd.server_close()
+            except Exception:
+                pass
+            self._httpd = None
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -733,9 +870,13 @@ class Api:
         self._maxed = False
         self._lock = threading.Lock()
         self._tree_cache = {}
+        self._fleet = None
+        self._reporter_started = False
         self._cfg = {"repo": DEFAULT_REPO, "install_dir": DEFAULT_INSTALL_DIR, "token": "",
-                     "beta": False, "auto_update": True, "admin_token": "", "admin_login": ""}
+                     "beta": False, "auto_update": True, "admin_token": "", "admin_login": "",
+                     "fleet_url": DEFAULT_FLEET_URL, "fleet_host": True, "poste_label": ""}
         self._cfg.update(load_json(CONFIG_PATH, {}))
+        self._start_fleet()
 
     # -- interne -------------------------------------------------------------
     def _save(self):
@@ -785,6 +926,62 @@ class Api:
             raise RuntimeError("Connexion administrateur requise.")
         return Publisher(self._gh(), self._log, self._progress)
 
+    # -- supervision du parc ---------------------------------------------------
+    def _start_fleet(self):
+        if self._fleet:
+            self._fleet.stop()
+            self._fleet = None
+        if self._cfg.get("fleet_host", True):
+            try:
+                self._fleet = FleetServer(FLEET_PORT)
+                self._fleet.start()
+            except OSError:
+                self._fleet = None  # port deja pris (autre instance / autre hote)
+        if not self._reporter_started:
+            self._reporter_started = True
+            threading.Thread(target=self._report_loop, daemon=True).start()
+
+    def _post_heartbeat(self):
+        url = (self._cfg.get("fleet_url") or "").rstrip("/")
+        if not url.startswith("http"):
+            return
+        try:
+            data = json.dumps(poste_record(self._cfg)).encode("utf-8")
+            req = urllib.request.Request(url + "/heartbeat", data=data, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=4).close()
+        except Exception:
+            pass
+
+    def _report_loop(self):
+        while True:
+            self._post_heartbeat()
+            time.sleep(30)
+
+    def get_supervision(self):
+        rec = poste_record(self._cfg)
+        url = (self._cfg.get("fleet_url") or "").rstrip("/")
+        postes, server_ok = [], False
+        if url.startswith("http"):
+            try:
+                with urllib.request.urlopen(url + "/postes", timeout=4) as r:
+                    postes = json.loads(r.read() or b"[]")
+                    server_ok = True
+            except Exception:
+                postes = []
+        now = time.time()
+        by = {p["id"]: p for p in postes if isinstance(p, dict) and p.get("id")}
+        by[rec["id"]] = rec  # notre poste toujours present et a jour
+        lst = list(by.values())
+        for p in lst:
+            p["online"] = (now - (p.get("ts") or 0)) < ONLINE_WINDOW
+            p["is_self"] = p.get("id") == rec["id"]
+            p["seen_s"] = int(now - (p.get("ts") or now))
+        lst.sort(key=lambda p: (not p["is_self"], not p["online"], (p.get("label") or "").lower()))
+        return {"self": rec, "postes": lst, "server": url,
+                "hosting": bool(self._fleet), "server_ok": server_ok,
+                "online_count": sum(1 for p in lst if p["online"]), "total": len(lst)}
+
     # -- fenetre ---------------------------------------------------------------
     def win_minimize(self):
         self._window.minimize()
@@ -818,6 +1015,9 @@ class Api:
             "installed_at": st.get("installed_at"),
             "admin": self._cfg.get("admin_login") if self._admin_token() else None,
             "busy": self._busy,
+            "fleet_url": self._cfg.get("fleet_url", DEFAULT_FLEET_URL),
+            "fleet_host": self._cfg.get("fleet_host", True),
+            "poste_label": self._cfg.get("poste_label", ""),
         }
 
     def get_releases(self):
@@ -888,7 +1088,12 @@ class Api:
                           "beta": bool(s.get("beta")), "auto_update": bool(s.get("auto_update"))})
         if s.get("token") != "********":
             self._cfg["token"] = (s.get("token") or "").strip()
+        self._cfg["fleet_url"] = (s.get("fleet_url") or "").strip() or DEFAULT_FLEET_URL
+        self._cfg["fleet_host"] = bool(s.get("fleet_host"))
+        self._cfg["poste_label"] = (s.get("poste_label") or "").strip()
         self._save()
+        self._start_fleet()
+        self._post_heartbeat()
         return {"ok": True}
 
     def update_launcher(self):

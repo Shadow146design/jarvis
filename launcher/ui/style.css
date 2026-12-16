@@ -225,6 +225,46 @@ h2.section { font-size: 18px; margin: 34px 0 14px; font-weight: 700; }
 #log { background: #0c0c0e; border-radius: 10px; padding: 16px; height: 380px; overflow: auto; margin: 0;
   font: 12px/1.6 Consolas, monospace; color: #aeb6c6; white-space: pre-wrap; user-select: text; }
 
+/* ---------- supervision ---------- */
+.count { margin-left: auto; background: var(--card2); color: var(--muted); font-size: 11px; font-weight: 700;
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 20px; display: grid; place-items: center; }
+.nav.active .count { background: var(--accent); color: #001018; }
+.count-pill { font-size: 14px; font-weight: 700; color: var(--accent); background: #26bbff1c; padding: 2px 12px;
+  border-radius: 20px; vertical-align: middle; margin-left: 6px; }
+.ic { width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
+.sup-top { display: grid; grid-template-columns: 1fr 1.1fr; gap: 18px; }
+.sup-self { background: var(--card); border-radius: 12px; padding: 20px 22px; }
+.sup-self-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.sup-self-head .pc { width: 40px; height: 40px; color: var(--accent); }
+.sup-self-head b { display: block; font-size: 17px; }
+.sup-self-head small { color: var(--muted); }
+.kv2 { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #26262c; font-size: 13px; }
+.kv2:last-child { border: 0; }
+.kv2 span { color: var(--muted); }
+.gauges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.gauge-card { background: var(--card); border-radius: 12px; display: grid; place-items: center; padding: 20px 0; }
+.gauge { position: relative; width: 140px; height: 140px; border-radius: 50%;
+  background: conic-gradient(#3a3a42 0deg, #2a2a30 0deg); transition: background .6s ease; }
+.gauge .hole { position: absolute; inset: 14px; background: var(--card); border-radius: 50%; display: grid;
+  place-items: center; text-align: center; }
+.gauge .hole b { font-size: 30px; font-weight: 800; }
+.gauge .hole small { color: var(--muted); font-size: 12px; }
+.server-line { color: var(--muted); font-size: 13px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.postes { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
+.poste { background: var(--card); border-radius: 12px; padding: 16px 18px; border: 1px solid transparent; }
+.poste.self { border-color: var(--accent); }
+.poste.off { opacity: .6; }
+.poste-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.poste-head b { font-size: 15px; }
+.statut { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.statut.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.poste small { color: var(--muted); font-size: 12px; }
+.poste-meta { display: flex; justify-content: space-between; font-size: 12px; margin: 4px 0; }
+.poste-meta span { color: var(--muted); }
+.mbar { height: 6px; background: var(--card2); border-radius: 6px; overflow: hidden; margin: 2px 0 8px; }
+.mbar i { display: block; height: 100%; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+
 /* ---------- admin ---------- */
 .center-card { max-width: 460px; margin: 70px auto; background: var(--card); border-radius: 14px; padding: 36px;
   text-align: center; }
