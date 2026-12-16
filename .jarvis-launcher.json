@@ -1,0 +1,12 @@
+{
+  "launcher_version": "2.0.0",
+  "exclude": [
+    "Output/*",
+    "*.iss",
+    "INSTALLATEUR_A_FAIRE.md"
+  ],
+  "keep_local": [
+    "site_gen_historique.json",
+    "domotique_data.json"
+  ]
+}

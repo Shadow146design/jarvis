@@ -1,0 +1,50 @@
+# Compile JARVIS_Launcher.exe et l'ajoute a la Release de chaque version.
+# - Version publiee depuis le launcher (panneau Admin) : la Release existe deja, on y ajoute l'exe.
+# - Tag vX.Y pousse avec git : la Release est creee automatiquement (notes = message du tag).
+name: Launcher JARVIS
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: launcher-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compiler le launcher
+        shell: cmd
+        run: call launcher\build_launcher.bat
+      - name: Publier l'exe dans la Release
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.release.tag_name || github.ref_name }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            git tag -l --format='%(contents)' "$TAG" > notes.md
+            TITLE="$(head -n1 notes.md)"
+            tail -n +2 notes.md > body.md
+            gh release create "$TAG" --title "${TITLE:-$TAG}" --notes-file body.md --verify-tag
+          fi
+          gh release upload "$TAG" launcher/dist/JARVIS_Launcher.exe --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS_Launcher
+          path: launcher/dist/JARVIS_Launcher.exe
