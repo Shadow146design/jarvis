@@ -264,6 +264,11 @@ h2.section { font-size: 18px; margin: 34px 0 14px; font-weight: 700; }
 .mbar { height: 6px; background: var(--card2); border-radius: 6px; overflow: hidden; margin: 2px 0 8px; }
 .mbar i { display: block; height: 100%; }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.jarvis-box { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.jarvis-box-head { color: var(--accent); font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.jarvis-box-head .ic { color: var(--accent); }
+.state-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+  margin-right: 6px; vertical-align: 1px; }
 
 /* ---------- admin ---------- */
 .center-card { max-width: 460px; margin: 70px auto; background: var(--card); border-radius: 14px; padding: 36px;

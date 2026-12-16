@@ -539,6 +539,17 @@ import random
 import math
 import builtins
 
+# --- Supervision (voir qui se connecte a JARVIS, etat en direct) ---
+# Import protege : si le module est absent, JARVIS fonctionne normalement
+# grace a un objet "neutre" dont tous les appels ne font rien.
+try:
+    import jarvis_supervision as _supervision
+except Exception:
+    class _SupervisionStub:
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+    _supervision = _SupervisionStub()
+
 # --- GLOBALS TTS/AUDIO ---
 WEB_LOOP = None
 is_speaking = False
@@ -2494,6 +2505,14 @@ async def ws_handler(websocket):
     interface_deja_connectee = True
     _admin_enregistrer_client(websocket)
     _inf = CLIENTS_INFOS.get(websocket, {})
+    try:
+        _sup_ip = websocket.remote_address[0] if websocket.remote_address else ""
+    except Exception:
+        _sup_ip = ""
+    try:
+        _supervision.client_connect(id(websocket), "web", _sup_ip)
+    except Exception:
+        pass
     print(f"[WEB] Interface connectee (Clients actifs: {len(CONNECTED_CLIENTS)}) — "
           f"{_inf.get('ip', '?')} ({_inf.get('type', '?')}, {_inf.get('systeme', '?')}, {_inf.get('navigateur', '?')})")
     _admin_diffuser_clients()
@@ -2571,6 +2590,10 @@ async def ws_handler(websocket):
                     texte = data.get("text", "").strip()
                     if texte:
                         print(f"[MOBILE] Commande recue : {texte}")
+                        try:
+                            _supervision.client_set_type(id(websocket), "mobile")
+                        except Exception:
+                            pass
                         asyncio.ensure_future(traiter_reponse_ia(texte, mobile_ws=websocket))
                 elif data.get("type") in ("admin_status", "admin_login", "admin_logout",
                                           "admin_get_data", "admin_clear_logs", "admin_clear_errors"):
@@ -3456,6 +3479,10 @@ async def ws_handler(websocket):
     finally:
         CONNECTED_CLIENTS.discard(websocket)
         ADMIN_CLIENTS.discard(websocket)
+        try:
+            _supervision.client_disconnect(id(websocket))
+        except Exception:
+            pass
         _inf = CLIENTS_INFOS.pop(websocket, {})
         print(f"[WEB] Interface deconnectee (Clients actifs: {len(CONNECTED_CLIENTS)}) — {_inf.get('ip', '?')}")
         _admin_diffuser_clients()
@@ -3508,6 +3535,10 @@ def parler_sync(texte):
 builtins.parler_sync = parler_sync
 
 async def send_web_state(state):
+    try:
+        _supervision.set_state(state)
+    except Exception:
+        pass
     send_web_broadcast_sync({"action": "set_state", "state": state})
 
 async def send_web_text(text):
@@ -7290,6 +7321,11 @@ async def traiter_reponse_ia(texte_utilisateur, mobile_ws=None, _reponse_preconf
     if ARRET_URGENCE:
         print(f"[ADMIN] Commande ignorée (arrêt d'urgence en cours) : {str(texte_utilisateur)[:80]}")
         return None
+    if _reponse_preconfirmee is None and _COMMANDE_EN_COURS.get() is None:
+        try:
+            _supervision.record_command(texte_utilisateur, "mobile" if mobile_ws else "voix")
+        except Exception:
+            pass
     if _COMMANDE_EN_COURS.get() is not None:
         # Appel imbriqué (ex : confirmation) — rattaché à la commande parente
         return await _traiter_reponse_ia_impl(texte_utilisateur, mobile_ws, _reponse_preconfirmee)
@@ -9100,6 +9136,10 @@ def start_ia():
         WEB_LOOP = asyncio.get_running_loop()
         print(f"[WEB] Serveur WebSocket demarre sur ws://0.0.0.0:8765")
         print(f"[WEB] Accessible depuis le reseau : ws://{LOCAL_IP}:8765")
+        try:
+            _supervision.start()
+        except Exception:
+            pass
         
         # Lancer le monitoring système en arrière-plan
         asyncio.create_task(broadcast_system_stats())

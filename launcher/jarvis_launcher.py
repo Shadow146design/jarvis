@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-LAUNCHER_VERSION = "2.1.0"
+LAUNCHER_VERSION = "2.2.0"
 DEFAULT_REPO = "Shadow146design/jarvis"
 LAUNCHER_ASSET = "JARVIS_Launcher.exe"
 RULES_FILE = ".jarvis-launcher.json"
@@ -61,13 +61,13 @@ DEFAULT_KEEP_LOCAL = [
     ".env", "jarvis_config.json", "jarvis_conversations.json", "jarvis_memoire.json",
     "jarvis_tts_quota.json", "site_gen_historique.json", "domotique_data.json",
     "credentials.json", "token.json", "*.pickle", "ObsidianVault/*", "venv/*",
-    "logs/*", "frontend/node_modules/*", "DEMARRER_JARVIS.bat",
+    "logs/*", "frontend/node_modules/*", "DEMARRER_JARVIS.bat", "jarvis_status.json",
 ]
 # Jamais publies par le panneau admin (donnees personnelles / secrets).
 NEVER_PUBLISH = [
     ".env", "jarvis_config.json", "jarvis_conversations.json", "jarvis_memoire.json",
     "jarvis_tts_quota.json", "site_gen_historique.json", "credentials.json",
-    "token.json", "*.pickle", "*.token.json", STATE_FILE,
+    "token.json", "*.pickle", "*.token.json", STATE_FILE, "jarvis_status.json",
 ]
 SKIP_DIRS = {"venv", ".venv", "node_modules", "__pycache__", ".git", BACKUP_DIR, "logs",
              "ObsidianVault", "Output", ".build_venv", "build", "dist", ".idea", ".vscode"}
@@ -786,9 +786,24 @@ def local_metrics():
     return m
 
 
+def read_jarvis_status(install):
+    """Lit jarvis_status.json ecrit par JARVIS (voir qui y est connecte)."""
+    for path in (os.path.join(install, "jarvis_status.json"),
+                 os.path.join(CONFIG_DIR, "jarvis_status.json")):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:  # tolere un BOM eventuel
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and (time.time() - (d.get("updated_at") or 0)) < 20:
+            return d
+    return None
+
+
 def poste_record(cfg):
     install = cfg.get("install_dir", DEFAULT_INSTALL_DIR)
     st = load_json(os.path.join(install, STATE_FILE), {})
+    status = read_jarvis_status(install)
     rec = {
         "id": MACHINE_ID,
         "label": (cfg.get("poste_label") or "").strip() or socket.gethostname(),
@@ -798,10 +813,21 @@ def poste_record(cfg):
         "launcher": LAUNCHER_VERSION,
         "jarvis_version": st.get("version"),
         "jarvis_installed": os.path.isfile(os.path.join(install, "main2.py")),
-        "jarvis_running": _jarvis_running(install),
+        "jarvis_running": _jarvis_running(install) or bool(status and status.get("running")),
         "admin": cfg.get("admin_login") or None,
         "ts": time.time(),
     }
+    if status and status.get("running"):
+        rec.update({
+            "jarvis_clients": status.get("clients_count", 0),
+            "jarvis_web": status.get("web_count", 0),
+            "jarvis_mobile": status.get("mobile_count", 0),
+            "jarvis_state": status.get("state"),
+            "jarvis_last_command": status.get("last_command"),
+            "jarvis_commands": status.get("commands_count", 0),
+            "jarvis_uptime_s": status.get("uptime_s", 0),
+            "jarvis_client_list": status.get("clients", [])[:12],
+        })
     rec.update(local_metrics())
     return rec
 

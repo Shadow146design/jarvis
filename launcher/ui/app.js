@@ -606,6 +606,15 @@ function seen(s) {
   if (s < 86400) return "il y a " + Math.round(s / 3600) + " h";
   return "il y a " + Math.round(s / 86400) + " j";
 }
+function dur(s) {
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h + " h" + (m ? " " + m : "");
+}
+const STATE_LABELS = { veille: "En veille", idle: "En veille", ecoute: "À l'écoute", listening: "À l'écoute",
+  searching: "Recherche…", thinking: "Réflexion…", parle: "Parle", speaking: "Parle" };
+const stateLabel = (s) => STATE_LABELS[s] || s || "—";
 
 async function renderSupervision(manual) {
   let d;
@@ -622,6 +631,15 @@ async function renderSupervision(manual) {
   run.textContent = me.jarvis_running ? "JARVIS en marche" : "JARVIS arrêté";
   run.className = "pill " + (me.jarvis_running ? "green" : "");
   setGauge("g-cpu", me.cpu); setGauge("g-ram", me.ram_pct); setGauge("g-disk", me.disk_pct);
+
+  const jb = $("self-jarvis"), hasJ = me.jarvis_running && me.jarvis_clients != null;
+  jb.classList.toggle("hidden", !hasJ);
+  if (hasJ) {
+    $("self-jstate").innerHTML = `<span class="state-dot"></span>${esc(stateLabel(me.jarvis_state))}`;
+    $("self-jclients").textContent = `${me.jarvis_clients} (${me.jarvis_web || 0} web · ${me.jarvis_mobile || 0} mobile)`;
+    $("self-jcmd").textContent = me.jarvis_last_command || "—";
+    $("self-juptime").textContent = dur(me.jarvis_uptime_s || 0);
+  }
 
   const n = d.online_count || 0;
   $("sup-count").textContent = `${n}/${d.total || 0}`;
@@ -649,10 +667,13 @@ async function renderSupervision(manual) {
       <div class="mbar"><i style="width:${p.disk_pct || 0}%;background:${gaugeColor(p.disk_pct)}"></i></div>
       <div class="badges">
         <span class="pill ${p.jarvis_running ? "green" : ""}">${p.jarvis_running ? "JARVIS en marche" : "JARVIS arrêté"}</span>
+        ${p.jarvis_running && p.jarvis_clients != null ? `<span class="pill blue">${p.jarvis_clients} client(s)</span>` : ""}
+        ${p.jarvis_running && p.jarvis_state ? `<span class="pill">${esc(stateLabel(p.jarvis_state))}</span>` : ""}
         <span class="pill blue">${esc(p.jarvis_version || "—")}</span>
         ${p.admin ? `<span class="pill orange">admin : ${esc(p.admin)}</span>` : ""}
         <span class="pill">${esc(seen(p.seen_s || 0))}</span>
       </div>
+      ${p.jarvis_running && p.jarvis_last_command ? `<small style="display:block;margin-top:8px">🗣️ ${esc(p.jarvis_last_command)}</small>` : ""}
     </div>`).join("") || '<p class="muted">Aucun poste pour le moment.</p>';
 }
 
