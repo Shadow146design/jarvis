@@ -135,6 +135,17 @@ function connectWS() {
     try {
       const data = JSON.parse(event.data);
 
+      // Arrêt d'urgence déclenché depuis le panneau admin
+      if (data.type === "admin_emergency_shutdown") {
+        try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (_) {}
+        document.body.innerHTML =
+          '<div style="position:fixed;inset:0;background:#0a0003;color:#ff3366;display:flex;flex-direction:column;' +
+          'align-items:center;justify-content:center;gap:12px;font-family:Courier New,monospace;text-align:center;padding:20px">' +
+          '<div style="font-size:22px;letter-spacing:4px;font-weight:bold">⛔ ARRÊT D\'URGENCE</div>' +
+          '<div style="font-size:13px;color:rgba(255,190,200,0.75)">JARVIS a été éteint par un administrateur.</div></div>';
+        return;
+      }
+
       // État de l'orbe (envoyé par le backend lors de ses propres actions)
       if (data.action === "set_state" && data.state) {
         // Ignorer les états de microphone local du PC ("listening", "active") car le mobile gère son propre micro

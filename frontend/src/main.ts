@@ -14,6 +14,7 @@ import { activerHolo, desactiverHolo } from "./hologramme";
 import { initIPTVPlayer, handleIPTVMessage, updateIPTVWS } from "./iptv_player";
 import { initHADashboard, handleHAMessage, updateHAWS } from "./ha_dashboard";
 import { showGeneratedSite, updateFileBrowserWS, updateFileList, showFilePreview, hideFileBrowser, hideGeneratedSite } from "./site_overlay";
+import { initAdminPanel, handleAdminMessage, updateAdminWS, onAdminSocketOpen } from "./admin_panel";
 import "./style.css";
 
 declare var Hands: any;
@@ -60,6 +61,7 @@ const apiKeysModalEl = document.getElementById("api-keys-modal") as HTMLDivEleme
 const apiKeysCloseBtn = document.getElementById("api-keys-close-btn") as HTMLSpanElement;
 const apiKeysSaveBtn = document.getElementById("api-keys-save-btn") as HTMLButtonElement;
 const settingsNameEl = document.getElementById("settings-name") as HTMLInputElement;
+const settingsNamePronEl = document.getElementById("settings-name-pron") as HTMLInputElement;
 const settingsAgeEl = document.getElementById("settings-age") as HTMLInputElement;
 const settingsCityEl = document.getElementById("settings-city") as HTMLInputElement;
 const settingsImgEngineEl = document.getElementById("settings-img-engine") as HTMLSelectElement;
@@ -367,9 +369,11 @@ function connect(): void {
   updateIPTVWS(ws);
   updateHAWS(ws);
   updateFileBrowserWS(ws);
+  updateAdminWS(ws);
 
   ws.addEventListener("open", () => {
     setConnected(true);
+    onAdminSocketOpen();
     // Notifie la séquence de boot que le serveur est prêt
     if (bootConnectedCallback) {
       bootConnectedCallback();
@@ -418,12 +422,16 @@ function connect(): void {
         text?: string;
         type?: string;
         version?: string;
+        changelog?: string;
+        error?: string;
         url?: string;
         nom_fichier?: string;
         cpu?: number;
         ram?: number;
         data?: Record<string, unknown>;
       };
+
+      if (handleAdminMessage(data)) return;
 
       if (data.action === "request_screen_capture") {
         const frame = await captureFrame();
@@ -478,6 +486,7 @@ function connect(): void {
       if (data.type === "settings_data" && data.data) {
         const settings = data.data as any;
         settingsNameEl.value = settings.user_name || "";
+        if (settingsNamePronEl) settingsNamePronEl.value = settings.user_name_pronunciation || "";
         settingsAgeEl.value = settings.user_age || "";
         settingsCityEl.value = settings.user_city || "";
         if (settings.image_search_engine) settingsImgEngineEl.value = settings.image_search_engine;
@@ -779,11 +788,37 @@ function connect(): void {
         const banner = document.getElementById("update-banner");
         if (banner) {
           banner.style.display = "block";
-          banner.textContent = `SYSTEM_UPDATE_AVAILABLE_V${data.version}`;
+          banner.style.cursor = "pointer";
+          banner.textContent = `⬆ MISE À JOUR V${data.version} DISPONIBLE — CLIQUEZ POUR INSTALLER`;
+          banner.title = data.changelog ? `Nouveautés :\n${data.changelog}` : "";
           banner.onclick = () => {
-            window.open(data.url, "_blank");
+            const notes = data.changelog ? `\n\nNouveautés :\n${data.changelog}` : "";
+            if (!confirm(`Installer JARVIS v${data.version} maintenant ?\n` +
+              `JARVIS va redémarrer (environ 1 minute). Vos réglages et clés sont conservés.${notes}`)) return;
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "update_install" }));
           };
         }
+        return;
+      }
+      if (data.type === "update_installing") {
+        if (!document.getElementById("jarvis-update-screen")) {
+          const s = document.createElement("div");
+          s.id = "jarvis-update-screen";
+          s.style.cssText = "position:fixed;inset:0;z-index:99999;background:#02060c;display:flex;flex-direction:column;" +
+            "align-items:center;justify-content:center;gap:14px;font-family:'Courier New',monospace;color:#00e5ff;text-align:center";
+          const big = document.createElement("div");
+          big.style.cssText = "font-size:26px;letter-spacing:6px;font-weight:bold";
+          big.textContent = `⬆ MISE À JOUR${data.version ? " V" + data.version : ""} EN COURS`;
+          const small = document.createElement("div");
+          small.style.cssText = "font-size:13px;letter-spacing:2px;color:rgba(207,239,255,0.7)";
+          small.textContent = "JARVIS redémarre automatiquement dans quelques instants…";
+          s.append(big, small);
+          document.body.appendChild(s);
+        }
+        return;
+      }
+      if (data.type === "update_error") {
+        alert(data.error || "Mise à jour impossible.");
         return;
       }
 
@@ -1550,6 +1585,9 @@ if (commandsBtnEl) {
   commandsBtnEl.addEventListener("click", openCommandsPanel);
 }
 
+// ── CONSOLE ADMIN (erreurs de commandes + logs) ───────────────
+initAdminPanel();
+
 // --- NAVIGATEUR SECURISE CONTROLES & EVENEMENTS ---
 (window as any).updateBrowserUIState = (state: string) => {
   const browserControls = document.getElementById("hud-browser-controls");
@@ -1848,6 +1886,7 @@ function saveAllSettings() {
 
   const settings = {
     user_name: settingsNameEl.value.trim(),
+    user_name_pronunciation: settingsNamePronEl ? settingsNamePronEl.value.trim() : "",
     user_age: settingsAgeEl.value.trim(),
     user_city: settingsCityEl.value.trim(),
     mic_device_index: micVal !== "" ? parseInt(micVal, 10) : null,

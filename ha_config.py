@@ -526,6 +526,10 @@ def get_alertes_meteo(ville=None):
 def ha_get_all_states() -> list:
     """Récupère tous les états des entités de Home Assistant."""
     _update_ha_env()
+    # Home Assistant non configuré (champ laissé vide à l'installation, ou
+    # valeur modèle d'install.bat) : rien à interroger, pas d'erreur à loguer.
+    if not HA_URL.startswith(("http://", "https://")) or "192.168.1.XX" in HA_URL:
+        return []
     try:
         url = f"{HA_URL}/api/states"
         print(f"[HA] Récupération de tous les états depuis {url}")

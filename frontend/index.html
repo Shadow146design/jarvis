@@ -693,6 +693,9 @@
           <button id="browser-btn" aria-pressed="false" class="menu-action-btn">
             <span class="btn-icon">🌐</span> NAVIGATEUR SÉCURISÉ
           </button>
+          <button id="admin-btn" aria-pressed="false" class="menu-action-btn" title="Erreurs de commandes et logs — réservé aux administrateurs">
+            <span class="btn-icon">🔐</span> CONSOLE ADMIN
+          </button>
           <button id="api-keys-button" aria-pressed="false" class="menu-action-btn">
             <span class="btn-icon">🔑</span> CONFIGURATION API
           </button>
@@ -1392,6 +1395,11 @@
       <div class="settings-group">
         <label for="settings-name">PRÉNOM</label>
         <input type="text" id="settings-name" placeholder="Ex: Mickael">
+      </div>
+
+      <div class="settings-group">
+        <label for="settings-name-pron">PRONONCIATION DU PRÉNOM (VOIX)</label>
+        <input type="text" id="settings-name-pron" placeholder="Ex: Matisse pour Mathys — vide = automatique">
       </div>
 
       <div class="settings-group">

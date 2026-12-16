@@ -307,7 +307,13 @@ where npm >nul 2>&1
 if %errorlevel% equ 0 (
     if exist "frontend\package.json" (
         echo [SYSTEME] Installation de l'interface Web...
-        pushd frontend && call npm install & popd
+        pushd frontend
+        call npm install
+        :: Build de secours (dist/) : main2.py le sert en HTTP si Vite ne demarre pas
+        echo [SYSTEME] Construction de l'interface de secours ^(dist^)...
+        call npx --no-install vite build --logLevel error
+        if !errorlevel! neq 0 echo [INFO] Build de secours impossible - l'interface utilisera Vite.
+        popd
     )
 )
 
@@ -324,20 +330,18 @@ echo if not exist ".\venv\Scripts\python.exe" goto repair
 echo ".\venv\Scripts\python.exe" -c "import sys; sys.exit(0)" ^>nul 2^>^&1
 echo if %%errorlevel%% neq 0 goto repair
 echo.
-echo ".\venv\Scripts\python.exe" "main2.py"
-echo pause
-echo exit /b
+echo ^(if exist "jarvis_launcher.py" ^(".\venv\Scripts\python.exe" "jarvis_launcher.py"^) else ^(".\venv\Scripts\python.exe" "main2.py"^)^) ^& ^(if errorlevel 1 pause^) ^& exit /b
 echo.
 echo :repair
-echo =====================================================================
-echo [ATTENTION] L'environnement de JARVIS est absent ou endommage.
-echo             Cela arrive si Python a ete desinstalle ou mis a jour
-echo             ou si le dossier d'installation a ete deplace.
-echo =====================================================================
-echo.
-echo Nous allons tenter de le reparer automatiquement en reinstallant
-echo les composants requis via install.bat ^(aucun droit admin requis^).
-echo.
+echo echo =====================================================================
+echo echo [ATTENTION] L'environnement de JARVIS est absent ou endommage.
+echo echo             Cela arrive si Python a ete desinstalle ou mis a jour
+echo echo             ou si le dossier d'installation a ete deplace.
+echo echo =====================================================================
+echo echo.
+echo echo Nous allons tenter de le reparer automatiquement en reinstallant
+echo echo les composants requis via install.bat ^(aucun droit admin requis^).
+echo echo.
 echo pause
 echo call "%%~dp0install.bat"
 echo exit /b

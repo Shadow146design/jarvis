@@ -66,6 +66,11 @@ comtypes>=1.4.0
 # --- Divers ---
 pydantic>=2.0.0
 packaging>=23.0
+# Base de fuseaux horaires : Windows n'en fournit pas a zoneinfo (heure/reveil)
+tzdata>=2024.1
+# "Vide la corbeille" (main2.py) et noms des webcams (vision_module.py)
+winshell>=0.6
+pygrabber>=0.2
 
 # --- Réacteur Arc physique (mode kiosque RP2040) ---
 pyserial>=3.5

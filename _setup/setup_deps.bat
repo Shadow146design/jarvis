@@ -179,22 +179,20 @@ echo if not exist ".\venv\Scripts\python.exe" goto repair
 echo ".\venv\Scripts\python.exe" -c "import sys; sys.exit(0)" ^>nul 2^>^&1
 echo if %%errorlevel%% neq 0 goto repair
 echo.
-echo ".\venv\Scripts\python.exe" "main2.py"
-echo pause
-echo exit /b
+echo ^(if exist "jarvis_launcher.py" ^(".\venv\Scripts\python.exe" "jarvis_launcher.py"^) else ^(".\venv\Scripts\python.exe" "main2.py"^)^) ^& ^(if errorlevel 1 pause^) ^& exit /b
 echo.
 echo :repair
-echo =====================================================================
-echo [ATTENTION] L'environnement de JARVIS est absent ou endommage.
-echo             Cela arrive si Python a ete desinstalle ou mis a jour
-echo             ou si le dossier d'installation a ete deplace.
-echo =====================================================================
-echo.
-echo Nous allons tenter de le reparer automatiquement en reinstallant
-echo les composants requis via install.bat en mode Administrateur.
-echo.
-echo Veuillez autoriser la demande d'elevation de droits UAC...
-echo.
+echo echo =====================================================================
+echo echo [ATTENTION] L'environnement de JARVIS est absent ou endommage.
+echo echo             Cela arrive si Python a ete desinstalle ou mis a jour
+echo echo             ou si le dossier d'installation a ete deplace.
+echo echo =====================================================================
+echo echo.
+echo echo Nous allons tenter de le reparer automatiquement en reinstallant
+echo echo les composants requis via install.bat en mode Administrateur.
+echo echo.
+echo echo Veuillez autoriser la demande d'elevation de droits UAC...
+echo echo.
 echo pause
 echo powershell -Command "Start-Process -FilePath '%%~dp0install.bat' -WorkingDirectory '%%~dp0' -Verb RunAs"
 echo exit /b

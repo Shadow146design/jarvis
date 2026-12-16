@@ -70,6 +70,412 @@ finally:
 if pygame is None:
     print("[AVERTISSEMENT] pygame non installe — l'audio TTS sera desactive.")
     print("  -> Pour l'installer : pip install pygame --only-binary :all:")
+
+# ══════════════════════════════════════════════════════════════════════════════
+# JOURNAL ADMIN — capture des logs (stdout/stderr) et des erreurs de commandes
+# Consultable uniquement par les clients authentifiés admin (panneau ADMIN).
+# ══════════════════════════════════════════════════════════════════════════════
+import collections as _admin_collections
+import contextvars as _admin_contextvars
+import datetime as _admin_dt
+import re as _admin_re
+import threading as _admin_threading
+
+ADMIN_LOG_BUFFER = _admin_collections.deque(maxlen=2000)   # derniers logs
+ADMIN_CMD_ERRORS = _admin_collections.deque(maxlen=300)    # dernières erreurs de commandes
+ADMIN_CLIENTS = set()                                       # websockets authentifiés admin
+CLIENTS_INFOS = {}                                          # websocket -> infos (IP, appareil...)
+_ADMIN_LOCK = _admin_threading.RLock()
+_ADMIN_SEQ = [0]
+_ADMIN_IN_CAPTURE = _admin_threading.local()
+# Commande en cours de traitement (propagée aux tâches asyncio / to_thread)
+_COMMANDE_EN_COURS = _admin_contextvars.ContextVar("jarvis_commande_en_cours", default=None)
+_ADMIN_RE_ERREUR = _admin_re.compile(
+    r"erreur|error|exception|traceback|échec|echec|failed|introuvable", _admin_re.I)
+_ADMIN_RE_WARN = _admin_re.compile(r"avertissement|warning|attention|\[warn", _admin_re.I)
+_ADMIN_RE_REPONSE_ECHEC = _admin_re.compile(
+    r"désolé.*(erreur|échec|echec|impossible|pas pu|n'ai pas réussi|problème)", _admin_re.I)
+
+
+def _admin_next_id() -> int:
+    with _ADMIN_LOCK:
+        _ADMIN_SEQ[0] += 1
+        return _ADMIN_SEQ[0]
+
+
+def _admin_now() -> str:
+    return _admin_dt.datetime.now().isoformat(timespec="seconds")
+
+
+def _admin_diffuser(message: dict) -> None:
+    """Envoie un message aux seuls clients admin. Thread-safe, ne doit jamais print()."""
+    try:
+        if not ADMIN_CLIENTS:
+            return
+        loop = WEB_LOOP
+        if loop is None or not loop.is_running():
+            return
+        import json as _j
+        payload = _j.dumps(message, ensure_ascii=False)
+
+        async def _envoyer():
+            for _ws in list(ADMIN_CLIENTS):
+                try:
+                    await _ws.send(payload)
+                except Exception:
+                    ADMIN_CLIENTS.discard(_ws)
+
+        loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_envoyer()))
+    except Exception:
+        pass
+
+
+def _admin_enregistrer_erreur_commande(cmd: dict, message: str, trace: str = "") -> None:
+    """Ajoute (ou complète) l'entrée d'erreur associée à une commande."""
+    if not cmd:
+        return
+    message = (message or "").strip()[:2000]
+    with _ADMIN_LOCK:
+        entree = next((e for e in ADMIN_CMD_ERRORS if e["cmd_id"] == cmd["id"]), None)
+        if entree is None:
+            entree = {
+                "id": _admin_next_id(),
+                "cmd_id": cmd["id"],
+                "ts": _admin_now(),
+                "commande": cmd.get("texte", ""),
+                "source": cmd.get("source", "pc"),
+                "message": message,
+                "details": [],
+                "traceback": trace or "",
+            }
+            ADMIN_CMD_ERRORS.append(entree)
+        else:
+            if message and message not in entree["details"] and message != entree["message"] \
+                    and len(entree["details"]) < 30:
+                entree["details"].append(message)
+            if trace and not entree["traceback"]:
+                entree["traceback"] = trace
+        snapshot = dict(entree, details=list(entree["details"]))
+    _admin_diffuser({"type": "admin_cmd_error", "entry": snapshot})
+
+
+def _admin_enregistrer_log(ligne: str, niveau: str) -> None:
+    if _ADMIN_RE_ERREUR.search(ligne):
+        niveau = "error"
+    elif niveau != "error" and _ADMIN_RE_WARN.search(ligne):
+        niveau = "warning"
+    entree = {"id": _admin_next_id(), "ts": _admin_now(), "level": niveau, "msg": ligne[:4000]}
+    ADMIN_LOG_BUFFER.append(entree)
+    _admin_diffuser({"type": "admin_log", "entry": entree})
+    if niveau == "error":
+        cmd = _COMMANDE_EN_COURS.get()
+        if cmd is not None:
+            _admin_enregistrer_erreur_commande(cmd, ligne)
+
+
+class _AdminTee:
+    """Duplique stdout/stderr vers le journal admin sans modifier la sortie console."""
+
+    def __init__(self, stream, niveau):
+        self._stream = stream
+        self._niveau = niveau
+        self._buf = ""
+
+    def write(self, s):
+        try:
+            n = self._stream.write(s)
+        except Exception:
+            n = len(s) if isinstance(s, str) else 0
+        if isinstance(s, str) and not getattr(_ADMIN_IN_CAPTURE, "actif", False):
+            _ADMIN_IN_CAPTURE.actif = True
+            try:
+                lignes = []
+                with _ADMIN_LOCK:
+                    self._buf += s
+                    if "\n" in self._buf:
+                        *lignes, self._buf = self._buf.split("\n")
+                for ligne in lignes:
+                    ligne = ligne.rstrip("\r")
+                    if ligne.strip():
+                        _admin_enregistrer_log(ligne, self._niveau)
+            except Exception:
+                pass
+            finally:
+                _ADMIN_IN_CAPTURE.actif = False
+        return n
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+if not isinstance(sys.stdout, _AdminTee) and sys.stdout is not None:
+    sys.stdout = _AdminTee(sys.stdout, "info")
+if not isinstance(sys.stderr, _AdminTee) and sys.stderr is not None:
+    sys.stderr = _AdminTee(sys.stderr, "error")
+
+
+# ── Authentification admin (code PIN haché dans jarvis_config.json) ──────────
+_ADMIN_ECHECS = {"count": 0, "bloque_jusqu": 0.0}
+
+
+def _admin_hash_pin(pin: str, sel: str) -> str:
+    import hashlib
+    return hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), sel.encode("utf-8"), 200_000).hex()
+
+
+def _admin_pin_defini() -> bool:
+    cfg = _charger_config()
+    return bool(cfg.get("admin_pin_hash") and cfg.get("admin_pin_salt"))
+
+
+def _admin_client_local(websocket) -> bool:
+    try:
+        hote = websocket.remote_address[0]
+    except Exception:
+        return False
+    return hote in ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1")
+
+
+def _admin_verifier_ou_definir_pin(pin: str, websocket) -> tuple:
+    """Retourne (succes, message_erreur)."""
+    import time as _t
+    import hmac
+    import secrets
+    import json as _j
+    pin = (pin or "").strip()
+    if _t.time() < _ADMIN_ECHECS["bloque_jusqu"]:
+        reste = int(_ADMIN_ECHECS["bloque_jusqu"] - _t.time()) + 1
+        return False, f"Trop de tentatives. Réessayez dans {reste} s."
+    cfg = _charger_config()
+    if not (cfg.get("admin_pin_hash") and cfg.get("admin_pin_salt")):
+        # Premier accès : seul le PC hôte peut définir le code admin
+        if not _admin_client_local(websocket):
+            return False, "Aucun code admin défini. Définissez-le depuis le PC hôte."
+        if len(pin) < 4:
+            return False, "Le code admin doit contenir au moins 4 caractères."
+        sel = secrets.token_hex(16)
+        cfg["admin_pin_salt"] = sel
+        cfg["admin_pin_hash"] = _admin_hash_pin(pin, sel)
+        with open(_JARVIS_CONFIG_PATH, "w", encoding="utf-8") as f:
+            _j.dump(cfg, f, ensure_ascii=False, indent=4)
+        print("[ADMIN] Code admin défini.")
+        return True, ""
+    attendu = cfg["admin_pin_hash"]
+    if hmac.compare_digest(_admin_hash_pin(pin, cfg["admin_pin_salt"]), attendu):
+        _ADMIN_ECHECS["count"] = 0
+        return True, ""
+    _ADMIN_ECHECS["count"] += 1
+    if _ADMIN_ECHECS["count"] >= 5:
+        _ADMIN_ECHECS["count"] = 0
+        _ADMIN_ECHECS["bloque_jusqu"] = _t.time() + 60
+    print("[ADMIN] Tentative de connexion admin refusée.")
+    return False, "Code admin incorrect."
+
+
+def _config_sans_secrets_admin(cfg: dict) -> dict:
+    return {k: v for k, v in cfg.items() if not k.startswith("admin_pin")}
+
+
+# ── Appareils connectés (IP + périphérique), visibles dans le panneau ADMIN ──
+def _admin_analyser_user_agent(ua: str) -> dict:
+    """Déduit type d'appareil, système et navigateur à partir du User-Agent."""
+    ua = ua or ""
+    u = ua.lower()
+    # Système + modèle
+    modele = ""
+    if "iphone" in u:
+        systeme, type_app = "iOS (iPhone)", "Mobile"
+    elif "ipad" in u:
+        systeme, type_app = "iPadOS (iPad)", "Tablette"
+    elif "android" in u:
+        m = _admin_re.search(r"Android\s*([\d.]+)?;\s*([^;)]+?)(?:\s+Build/[^;)]*)?\)", ua)
+        version = m.group(1) if m and m.group(1) else ""
+        if m:
+            cand = m.group(2).strip()
+            if cand.lower() not in ("k", "wv", "mobile", "linux", "u") and not cand.lower().startswith(("fr", "en")):
+                modele = cand
+        systeme = f"Android {version}".strip()
+        type_app = "Mobile" if "mobile" in u else "Tablette"
+    elif "windows nt" in u:
+        systeme, type_app = "Windows", "PC"
+    elif "mac os x" in u or "macintosh" in u:
+        systeme, type_app = "macOS", "PC"
+    elif "cros" in u:
+        systeme, type_app = "ChromeOS", "PC"
+    elif "linux" in u:
+        systeme, type_app = "Linux", "PC"
+    elif not ua:
+        systeme, type_app = "Inconnu", "Inconnu"
+    else:
+        systeme, type_app = "Autre", "Inconnu"
+    # Navigateur
+    if not ua:
+        navigateur = "Inconnu"
+    elif "python" in u or "websockets" in u:
+        navigateur = "Script Python"
+    elif "edg/" in u or "edga/" in u or "edgios/" in u:
+        navigateur = "Edge / WebView2"
+    elif "opr/" in u or "opera" in u:
+        navigateur = "Opera"
+    elif "samsungbrowser" in u:
+        navigateur = "Samsung Internet"
+    elif "firefox" in u or "fxios" in u:
+        navigateur = "Firefox"
+    elif "chrome" in u or "crios" in u:
+        navigateur = "Chrome"
+    elif "safari" in u:
+        navigateur = "Safari"
+    else:
+        navigateur = "Autre"
+    return {"type": type_app, "systeme": systeme, "modele": modele, "navigateur": navigateur}
+
+
+def _admin_enregistrer_client(websocket) -> None:
+    try:
+        hote, port = websocket.remote_address[0], websocket.remote_address[1]
+    except Exception:
+        hote, port = "?", 0
+    ua = ""
+    try:
+        ua = websocket.request.headers.get("User-Agent", "") or ""
+    except Exception:
+        try:
+            ua = websocket.request_headers.get("User-Agent", "") or ""
+        except Exception:
+            ua = ""
+    if isinstance(hote, str) and hote.startswith("::ffff:"):
+        hote = hote[7:]
+    infos = {
+        "id": f"{hote}:{port}",
+        "ip": hote,
+        "local": _admin_client_local(websocket),
+        "user_agent": ua[:400],
+        "connecte_depuis": _admin_now(),
+        **_admin_analyser_user_agent(ua),
+    }
+    CLIENTS_INFOS[websocket] = infos
+
+
+def _admin_liste_clients() -> list:
+    res = []
+    for ws, inf in list(CLIENTS_INFOS.items()):
+        d = dict(inf)
+        d["admin"] = ws in ADMIN_CLIENTS
+        res.append(d)
+    res.sort(key=lambda d: d.get("connecte_depuis", ""))
+    return res
+
+
+def _admin_diffuser_clients() -> None:
+    _admin_diffuser({"type": "admin_clients", "clients": _admin_liste_clients()})
+
+
+# ── ARRÊT D'URGENCE (panneau ADMIN) ──────────────────────────────────────────
+ARRET_URGENCE = False          # True => plus aucune commande n'est traitée
+_FRONTEND_PROCESS = None       # processus Vite (npm run dev), renseigné par main()
+
+
+async def _admin_arret_urgence(websocket) -> None:
+    """Coupe immédiatement les commandes, la voix et le micro, puis éteint JARVIS
+    (backend, serveur Vite, fenêtre et tous les processus enfants)."""
+    global ARRET_URGENCE, STOP_PARLER, MIC_MUTED, jarvis_actif, is_speaking
+    if ARRET_URGENCE:
+        return
+    ARRET_URGENCE = True
+    _inf = CLIENTS_INFOS.get(websocket, {})
+    print(f"[ADMIN] !!! ARRÊT D'URGENCE déclenché depuis {_inf.get('ip', '?')} !!!")
+
+    # 1. Couper la voix, le micro et la session vocale
+    STOP_PARLER = True
+    MIC_MUTED = True
+    jarvis_actif = False
+    try:
+        import pygame
+        if pygame.mixer.get_init():
+            pygame.mixer.music.stop()
+            pygame.mixer.stop()
+    except Exception:
+        pass
+
+    # 2. Annuler les commandes en cours (toutes les tâches asyncio sauf celle-ci)
+    _courante = asyncio.current_task()
+    for _tache in asyncio.all_tasks():
+        if _tache is not _courante and not _tache.done():
+            _nom = _tache.get_coro().__qualname__ if _tache.get_coro() else ""
+            if "traiter_reponse_ia" in _nom or "parler" in _nom:
+                _tache.cancel()
+
+    # 3. Prévenir toutes les interfaces connectées
+    _msg = json.dumps({"type": "admin_emergency_shutdown", "par": _inf.get("ip", "?")})
+    await asyncio.gather(*[ws.send(_msg) for ws in list(CONNECTED_CLIENTS)], return_exceptions=True)
+    await asyncio.sleep(0.8)  # laisser le temps aux messages de partir
+
+    # 4. Extinction complète (Vite + fenêtre + processus enfants + JARVIS)
+    def _eteindre():
+        try:
+            if _FRONTEND_PROCESS:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(_FRONTEND_PROCESS.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        try:
+            if _WEBVIEW_WINDOW:
+                _WEBVIEW_WINDOW.destroy()
+        except Exception:
+            pass
+        print("[ADMIN] JARVIS éteint (arrêt d'urgence).")
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        try:
+            # Tue tout l'arbre de processus de JARVIS (WebView2, sous-processus...)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(os.getpid())],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            os._exit(0)
+
+    threading.Thread(target=_eteindre, daemon=True).start()
+
+
+def _reparer_encodage_fichiers_config() -> None:
+    """Les anciennes versions de l'installateur écrivaient .env et
+    jarvis_config.json en ANSI (cp1252) : python-dotenv plantait au démarrage
+    (UnicodeDecodeError) et la config était ignorée. On les ré-encode en UTF-8
+    (sans BOM) avant tout load_dotenv()/json.load()."""
+    _base = os.path.dirname(os.path.abspath(__file__))
+    for _nom in (".env", "jarvis_config.json"):
+        _chemin = os.path.join(_base, _nom)
+        try:
+            if not os.path.exists(_chemin):
+                continue
+            with open(_chemin, "rb") as _f:
+                _brut = _f.read()
+            _texte = None
+            if _brut.startswith(b"\xef\xbb\xbf"):
+                _texte = _brut[3:].decode("utf-8", errors="replace")
+            else:
+                try:
+                    _brut.decode("utf-8")
+                except UnicodeDecodeError:
+                    _texte = _brut.decode("cp1252", errors="replace")
+            if _texte is not None:
+                with open(_chemin, "w", encoding="utf-8", newline="") as _f:
+                    _f.write(_texte)
+                print(f"[DÉMARRAGE] Encodage de {_nom} corrigé (UTF-8).")
+        except Exception as _e:
+            print(f"[DÉMARRAGE] Impossible de vérifier l'encodage de {_nom} : {_e}")
+
+
+_reparer_encodage_fichiers_config()
+
+
 from dotenv import load_dotenv
 
 _JARVIS_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis_config.json")
@@ -105,6 +511,29 @@ def _charger_user_age():
 
 USER_NAME = _charger_user_name()
 USER_AGE  = _charger_user_age()
+
+# ── Prononciation du prénom (voix uniquement, le texte affiché reste inchangé) ──
+# Les voix TTS françaises lisent le « s » final comme muet : « Mathys » -> « Mati ».
+_PRONONCIATIONS_PRENOMS_DEFAUT = {
+    "mathys": "Matisse", "mathis": "Matisse", "matys": "Matisse", "matis": "Matisse",
+    "lys": "Lisse", "elis": "Éliss", "ilyes": "Iliès", "anis": "Aniss",
+}
+
+
+def _appliquer_prononciation_prenom(texte: str) -> str:
+    try:
+        import re as _re_pron
+        nom = (USER_NAME or "").strip()
+        if not nom:
+            return texte
+        cfg = _charger_config()
+        pron = (cfg.get("user_name_pronunciation") or "").strip() \
+            or _PRONONCIATIONS_PRENOMS_DEFAUT.get(nom.lower(), "")
+        if not pron or pron.lower() == nom.lower():
+            return texte
+        return _re_pron.sub(rf"\b{_re_pron.escape(nom)}\b", pron, texte, flags=_re_pron.IGNORECASE)
+    except Exception:
+        return texte
 
 import random
 import math
@@ -646,7 +1075,15 @@ async def parler(texte):
     # Remplacement du nom d'utilisateur
     texte = texte.replace("Kylian", USER_NAME).replace("kylian", USER_NAME.lower())
     texte = texte.replace("Kylian", USER_NAME).replace("kylian", USER_NAME.lower())
-    
+
+    # Journal admin : une réponse d'échec prononcée pendant une commande = erreur de commande
+    try:
+        _cmd_admin = _COMMANDE_EN_COURS.get()
+        if _cmd_admin is not None and _ADMIN_RE_REPONSE_ECHEC.search(texte):
+            _admin_enregistrer_erreur_commande(_cmd_admin, f"Réponse JARVIS : {texte}")
+    except Exception:
+        pass
+
     # ENREGISTRER CE QUE JARVIS DIT DANS SA MÉMOIRE
     if historique and len(historique) > 0:
         dernier_texte_modele = historique[-1].parts[0].text
@@ -727,7 +1164,8 @@ async def parler(texte):
         phrase_tts = phrase.replace("**", "").replace("*", "").replace("#", "").replace("`", "").strip()
         if not phrase_tts:
             return None
-        
+        phrase_tts = _appliquer_prononciation_prenom(phrase_tts)
+
         # Nom de fichier temporaire unique
         import time
         tmp_file = f"jarvis_tts_{int(time.time()*1000)}_{index}.mp3"
@@ -1728,8 +2166,10 @@ except ImportError:
 _WEBVIEW_WINDOW = None  # référence globale à la fenêtre pywebview
 
 # --- CONFIGURATION VERSION & MAJ ---
-CURRENT_VERSION = "8.5"
-UPDATE_JSON_URL = "https://www.shadow.fr/updates/jarvis_update.json"
+import jarvis_updater
+CURRENT_VERSION = jarvis_updater.lire_version()   # fichier VERSION (mis à jour par le système de MAJ)
+MAJ_INTERVALLE_S = 15 * 60                         # vérification des mises à jour toutes les 15 min
+CODE_REDEMARRAGE_MAJ = 42                          # code de sortie compris par jarvis_launcher.py
 DERNIERE_MAJ_INFO = None  # Stocke l'info si une MAJ est détectée
 
 # Chargement des variables d'environnement
@@ -2052,7 +2492,11 @@ async def ws_handler(websocket):
     global interface_deja_connectee, STOP_PARLER, MIC_MUTED, USER_LOCATION_GPS, NEMOTRON_ASR_ENABLED, _nemotron_instance, USER_NAME, USER_AGE, MUSIQUE_LIEN_PERSO, MIC_NEED_RELOAD, jarvis_actif, VILLE_PAR_DEFAUT, LAT_PAR_DEFAUT, LON_PAR_DEFAUT
     CONNECTED_CLIENTS.add(websocket)
     interface_deja_connectee = True
-    print(f"[WEB] Interface connectee (Clients actifs: {len(CONNECTED_CLIENTS)})")
+    _admin_enregistrer_client(websocket)
+    _inf = CLIENTS_INFOS.get(websocket, {})
+    print(f"[WEB] Interface connectee (Clients actifs: {len(CONNECTED_CLIENTS)}) — "
+          f"{_inf.get('ip', '?')} ({_inf.get('type', '?')}, {_inf.get('systeme', '?')}, {_inf.get('navigateur', '?')})")
+    _admin_diffuser_clients()
     
     # Push de la mise à jour si déjà détectée
     if DERNIERE_MAJ_INFO:
@@ -2081,11 +2525,97 @@ async def ws_handler(websocket):
         async for message in websocket:
             try:
                 data = json.loads(message)
+                if ARRET_URGENCE:
+                    continue  # arrêt d'urgence : on n'exécute plus rien
+                if data.get("type") == "admin_emergency_stop":
+                    if websocket in ADMIN_CLIENTS:
+                        await _admin_arret_urgence(websocket)
+                    else:
+                        await websocket.send(json.dumps({"type": "admin_auth_result", "success": False,
+                                                         "error": "Accès réservé aux administrateurs."}))
+                    continue
+                if data.get("type") in ("admin_update_status", "admin_update_config", "admin_update_publish"):
+                    # ── Console admin : publication des mises à jour ─────────
+                    if websocket not in ADMIN_CLIENTS:
+                        await websocket.send(json.dumps({"type": "admin_auth_result", "success": False,
+                                                         "error": "Accès réservé aux administrateurs."}))
+                        continue
+                    if data["type"] == "admin_update_config":
+                        _err = await asyncio.to_thread(_maj_enregistrer_config, data)
+                        if _err:
+                            await websocket.send(json.dumps({"type": "admin_update_done", "success": False,
+                                                             "error": _err}, ensure_ascii=False))
+                    if data["type"] == "admin_update_publish":
+                        asyncio.ensure_future(_maj_publier(websocket, data))
+                    else:
+                        await websocket.send(json.dumps(await asyncio.to_thread(_maj_etat_admin), ensure_ascii=False))
+                    continue
+                if data.get("type") == "update_check":
+                    _info = await asyncio.to_thread(verifier_mises_a_jour)
+                    await websocket.send(json.dumps(DERNIERE_MAJ_INFO or {
+                        "type": "update_none", "version": CURRENT_VERSION}, ensure_ascii=False))
+                    continue
+                if data.get("type") == "update_install":
+                    # Installation demandée depuis le bandeau : uniquement depuis ce PC
+                    if not _admin_client_local(websocket):
+                        await websocket.send(json.dumps({"type": "update_error",
+                            "error": "La mise à jour se lance depuis le PC où JARVIS est installé."}, ensure_ascii=False))
+                        continue
+                    _msg = json.dumps({"type": "update_installing", "version":
+                                       (DERNIERE_MAJ_INFO or {}).get("version", "")}, ensure_ascii=False)
+                    await asyncio.gather(*[c.send(_msg) for c in list(CONNECTED_CLIENTS)], return_exceptions=True)
+                    await asyncio.sleep(0.8)
+                    threading.Thread(target=_redemarrer_pour_maj, daemon=True).start()
+                    continue
                 if data.get("type") == "mobile_command":
                     texte = data.get("text", "").strip()
                     if texte:
                         print(f"[MOBILE] Commande recue : {texte}")
                         asyncio.ensure_future(traiter_reponse_ia(texte, mobile_ws=websocket))
+                elif data.get("type") in ("admin_status", "admin_login", "admin_logout",
+                                          "admin_get_data", "admin_clear_logs", "admin_clear_errors"):
+                    # ── Panneau ADMIN (logs + erreurs de commandes) ──────────
+                    _t_admin = data.get("type")
+                    if _t_admin == "admin_login":
+                        _ok, _err = await asyncio.to_thread(
+                            _admin_verifier_ou_definir_pin, str(data.get("pin", "")), websocket)
+                        if _ok:
+                            ADMIN_CLIENTS.add(websocket)
+                        await websocket.send(json.dumps({"type": "admin_auth_result", "success": _ok, "error": _err}))
+                        if _ok:
+                            _admin_diffuser_clients()  # statut admin mis à jour pour les autres admins
+                            _t_admin = "admin_get_data"
+                    elif _t_admin == "admin_logout":
+                        ADMIN_CLIENTS.discard(websocket)
+                        _admin_diffuser_clients()
+                        _t_admin = "admin_status"
+                    elif websocket in ADMIN_CLIENTS:
+                        if _t_admin == "admin_clear_logs":
+                            ADMIN_LOG_BUFFER.clear()
+                            _t_admin = "admin_get_data"
+                        elif _t_admin == "admin_clear_errors":
+                            ADMIN_CMD_ERRORS.clear()
+                            _t_admin = "admin_get_data"
+
+                    if _t_admin == "admin_status":
+                        await websocket.send(json.dumps({
+                            "type": "admin_status",
+                            "authenticated": websocket in ADMIN_CLIENTS,
+                            "pin_defined": _admin_pin_defini(),
+                            "is_local": _admin_client_local(websocket),
+                        }))
+                    elif _t_admin == "admin_get_data":
+                        if websocket in ADMIN_CLIENTS:
+                            await websocket.send(json.dumps({
+                                "type": "admin_data",
+                                "logs": list(ADMIN_LOG_BUFFER),
+                                "errors": list(ADMIN_CMD_ERRORS),
+                                "clients": _admin_liste_clients(),
+                                "my_client_id": CLIENTS_INFOS.get(websocket, {}).get("id"),
+                            }, ensure_ascii=False))
+                        else:
+                            await websocket.send(json.dumps({"type": "admin_auth_result", "success": False,
+                                                             "error": "Accès réservé aux administrateurs."}))
                 elif data.get("type") == "stop_audio":
                     STOP_PARLER = True
                     jarvis_actif = False
@@ -2175,7 +2705,7 @@ async def ws_handler(websocket):
                         "ANTHROPIC_API_KEY": os.getenv("ANTHROPIC_API_KEY", ""),
                     }
 
-                    await websocket.send(json.dumps({"type": "settings_data", "data": config_data}))
+                    await websocket.send(json.dumps({"type": "settings_data", "data": _config_sans_secrets_admin(config_data)}))
                 elif data.get("type") == "vpn_get_countries":
                     import vpn
                     countries = vpn.get_countries()
@@ -2753,7 +3283,10 @@ async def ws_handler(websocket):
                     await handle_ha_ws_message(data, websocket, CONNECTED_CLIENTS)
                 elif data.get("type") == "update_settings":
                     settings = data.get("settings", {})
-                    
+                    # Le code admin ne peut jamais être modifié via les paramètres
+                    if isinstance(settings, dict):
+                        settings = _config_sans_secrets_admin(settings)
+
                     # Extraction et écriture des clés API dans .env + rechargement à chaud
                     if "api_keys" in settings:
                         api_keys = settings.pop("api_keys")
@@ -2840,7 +3373,7 @@ async def ws_handler(websocket):
                     # Diffuser la configuration mise à jour à tous les clients pour synchronisation
                     msg_settings = {
                         "type": "settings_data",
-                        "data": config_data
+                        "data": _config_sans_secrets_admin(config_data)
                     }
                     if CONNECTED_CLIENTS:
                         asyncio.ensure_future(asyncio.gather(*[ws.send(json.dumps(msg_settings)) for ws in CONNECTED_CLIENTS], return_exceptions=True))
@@ -2922,7 +3455,10 @@ async def ws_handler(websocket):
         pass
     finally:
         CONNECTED_CLIENTS.discard(websocket)
-        print(f"[WEB] Interface deconnectee (Clients actifs: {len(CONNECTED_CLIENTS)})")
+        ADMIN_CLIENTS.discard(websocket)
+        _inf = CLIENTS_INFOS.pop(websocket, {})
+        print(f"[WEB] Interface deconnectee (Clients actifs: {len(CONNECTED_CLIENTS)}) — {_inf.get('ip', '?')}")
+        _admin_diffuser_clients()
 
 def send_web_broadcast_sync(message_dict):
     global WEB_LOOP
@@ -6749,6 +7285,38 @@ async def _traiter_reponse_confirmation(texte_utilisateur, mobile_ws=None):
         )
 
 async def traiter_reponse_ia(texte_utilisateur, mobile_ws=None, _reponse_preconfirmee=None):
+    """Point d'entrée des commandes : trace la commande pour le journal admin
+    (toute erreur loggée / exception pendant son traitement lui est rattachée)."""
+    if ARRET_URGENCE:
+        print(f"[ADMIN] Commande ignorée (arrêt d'urgence en cours) : {str(texte_utilisateur)[:80]}")
+        return None
+    if _COMMANDE_EN_COURS.get() is not None:
+        # Appel imbriqué (ex : confirmation) — rattaché à la commande parente
+        return await _traiter_reponse_ia_impl(texte_utilisateur, mobile_ws, _reponse_preconfirmee)
+
+    cmd = {
+        "id": uuid.uuid4().hex,
+        "texte": str(texte_utilisateur or "")[:500],
+        "source": "mobile" if mobile_ws is not None else "pc",
+    }
+    jeton = _COMMANDE_EN_COURS.set(cmd)
+    erreur = None
+    try:
+        return await _traiter_reponse_ia_impl(texte_utilisateur, mobile_ws, _reponse_preconfirmee)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        import traceback as _tb
+        erreur = e
+        _admin_enregistrer_erreur_commande(cmd, f"{type(e).__name__}: {e}", _tb.format_exc())
+        raise
+    finally:
+        _COMMANDE_EN_COURS.reset(jeton)
+        if erreur is not None:
+            print(f"[COMMANDE] Exception non gérée pour « {cmd['texte'][:80]} » : {erreur}")
+
+
+async def _traiter_reponse_ia_impl(texte_utilisateur, mobile_ws=None, _reponse_preconfirmee=None):
     global MODE_IRON_MAN, jarvis_actif, dernier_message, _skip_pc_audio
     # Reset du flag audio au début de chaque commande
     _skip_pc_audio = False
@@ -8029,13 +8597,27 @@ def ecouter():
     r   = sr.Recognizer()
 
     # ── Détection automatique du micro ───────────────────────
-    mic_index = detecter_microphone()
-    if mic_index is not None:
-        mic = sr.Microphone(device_index=mic_index)
-        print(f"[JARVIS] Microphone sélectionné : index {mic_index}")
-    else:
-        mic = sr.Microphone()
-        print("[JARVIS] Microphone : périphérique par défaut système")
+    # Sans micro (non branché / désactivé), sr.Microphone() lève OSError :
+    # on attend qu'un micro apparaisse au lieu de faire planter le thread vocal
+    # (le HUD clavier et le mobile restent utilisables pendant ce temps).
+    mic = None
+    _attente_micro = 0
+    while mic is None:
+        mic_index = detecter_microphone() if _attente_micro == 0 else None
+        try:
+            if mic_index is not None:
+                mic = sr.Microphone(device_index=mic_index)
+                print(f"[JARVIS] Microphone sélectionné : index {mic_index}")
+            else:
+                mic = sr.Microphone()
+                print("[JARVIS] Microphone : périphérique par défaut système")
+        except Exception as _e_mic:
+            if _attente_micro == 0:
+                print(f"[MIC] ⚠ Aucun micro utilisable ({_e_mic}). "
+                      "Commandes vocales en pause — le clavier reste disponible. "
+                      "Nouvelle tentative toutes les 20 s.")
+            _attente_micro = (_attente_micro + 1) % 15   # re-détection complète ~toutes les 5 min
+            time.sleep(20)
 
     # -- Réglages de patience (Patience de l'écoute) --
     r.pause_threshold        = 1.6  # Temps de silence autorisé (en s) avant de couper — 2.2 ajoutait trop de latence de réponse
@@ -8347,37 +8929,166 @@ def monitor_claps():
         print(f"[CLAP] Erreur fatale détection claps : {e}")
 
 def verifier_mises_a_jour():
-    """Vérifie si une nouvelle version est disponible sur le serveur."""
+    """Vérifie si l'admin a publié une nouvelle version (voir jarvis_updater.py).
+    Si oui, prévient toutes les interfaces connectées (bandeau « Mise à jour »)."""
     global DERNIERE_MAJ_INFO
+    if not jarvis_updater.lire_depot():
+        print("[UPDATE] Aucun serveur de mise a jour configure (console admin → MISES À JOUR).")
+        return None
     try:
-        print(f"[UPDATE] Verification des mises a jour...")
-        response = requests.get(UPDATE_JSON_URL, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            remote_version = data.get("version", "4.0")
-            
-            # Comparaison de version
-            if remote_version > CURRENT_VERSION:
-                print(f"[UPDATE] NOUVELLE VERSION DETECTEE : {remote_version}")
-                DERNIERE_MAJ_INFO = {
-                    "type": "update_available",
-                    "version": remote_version,
-                    "url": data.get("download_url", "https://www.shadow.fr/pages/jarvis.html"),
-                    "changelog": data.get("changelog", "")
-                }
-            else:
-                print(f"[UPDATE] Systeme a jour (v{CURRENT_VERSION})")
-                DERNIERE_MAJ_INFO = None
-        else:
-            print(f"[UPDATE] Serveur injoignable (Status: {response.status_code})")
+        print(f"[UPDATE] Verification des mises a jour (v{CURRENT_VERSION})...")
+        info = jarvis_updater.maj_disponible()
     except Exception as e:
-        print(f"[UPDATE] Erreur lors de la verification : {e}")
+        print(f"[UPDATE] Verification impossible : {e}")
+        return None
+    if not info:
+        print(f"[UPDATE] Systeme a jour (v{CURRENT_VERSION})")
+        DERNIERE_MAJ_INFO = None
+        return None
+    deja_signalee = DERNIERE_MAJ_INFO and DERNIERE_MAJ_INFO.get("version") == info["version"]
+    DERNIERE_MAJ_INFO = {
+        "type": "update_available",
+        "version": info["version"],
+        "version_actuelle": CURRENT_VERSION,
+        "changelog": info.get("changelog", ""),
+    }
+    if not deja_signalee:
+        print(f"[UPDATE] NOUVELLE VERSION DETECTEE : {info['version']}")
+        send_web_broadcast_sync(DERNIERE_MAJ_INFO)
+    return info
 
 def verifier_mises_a_jour_loop():
-    """Boucle de vérification périodique (toutes les 4 heures)."""
+    """Boucle de vérification périodique (toutes les 15 minutes)."""
     while True:
-        time.sleep(14400)
+        time.sleep(MAJ_INTERVALLE_S)
         verifier_mises_a_jour()
+
+
+def _redemarrer_pour_maj() -> None:
+    """Ferme JARVIS pour que le lanceur installe la mise à jour puis le relance.
+    • Lancé via jarvis_launcher.py → code de sortie 42, le lanceur s'occupe du reste.
+    • Ancienne installation (DEMARRER_JARVIS.bat lançait main2.py directement) →
+      on démarre le lanceur dans une nouvelle fenêtre, qui attend notre fermeture."""
+    app_dir = os.path.dirname(os.path.abspath(__file__))
+    via_lanceur = os.environ.get("JARVIS_LAUNCHER") == "1"
+    print("[UPDATE] Redemarrage de JARVIS pour installer la mise a jour...")
+    if not via_lanceur:
+        py = os.path.join(app_dir, "venv", "Scripts", "python.exe")
+        if not os.path.isfile(py):
+            py = sys.executable
+        subprocess.Popen(
+            f'start "J.A.R.V.I.S - Mise a jour" "{py}" "{os.path.join(app_dir, "jarvis_launcher.py")}" '
+            f'--wait-pid {os.getpid()}',
+            shell=True, cwd=app_dir)
+        # La fenêtre DEMARRER_JARVIS.bat d'origine : on la ferme pour qu'elle ne
+        # reste pas bloquée sur « pause » (et ne relise pas un .bat remplacé).
+        try:
+            import psutil
+            for parent in psutil.Process(os.getpid()).parents():
+                if parent.name().lower() == "cmd.exe" and "demarrer_jarvis" in " ".join(parent.cmdline()).lower():
+                    parent.kill()
+                    break
+        except Exception:
+            pass
+    try:
+        if _FRONTEND_PROCESS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(_FRONTEND_PROCESS.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+    try:
+        if _WEBVIEW_WINDOW:
+            _WEBVIEW_WINDOW.destroy()
+    except Exception:
+        pass
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
+    os._exit(CODE_REDEMARRAGE_MAJ if via_lanceur else 0)
+
+
+# ── Console admin : onglet « MISES À JOUR » ───────────────────────────────────
+def _maj_jeton() -> str:
+    return os.getenv("JARVIS_UPDATE_TOKEN", "").strip()
+
+
+def _maj_dossier_source() -> str:
+    d = str(_charger_config().get("update_source_dir", "") or "").strip()
+    return d if d and os.path.isdir(d) else os.path.dirname(os.path.abspath(__file__))
+
+
+def _maj_etat_admin(verifier_en_ligne: bool = True) -> dict:
+    depot = jarvis_updater.lire_depot()
+    etat = {
+        "type": "admin_update_info",
+        "version_actuelle": CURRENT_VERSION,
+        "depot": depot,
+        "jeton_defini": bool(_maj_jeton()),
+        "dossier_source": _maj_dossier_source(),
+        "version_source": jarvis_updater.lire_version(_maj_dossier_source()),
+        "derniere_publiee": None,
+        "erreur": "",
+    }
+    if depot and verifier_en_ligne:
+        try:
+            info = jarvis_updater.verifier(depot)
+            if info:
+                etat["derniere_publiee"] = {k: info[k] for k in ("version", "changelog", "date")}
+        except Exception as e:
+            etat["erreur"] = f"GitHub injoignable : {e}"
+    base = etat["derniere_publiee"]["version"] if etat["derniere_publiee"] else CURRENT_VERSION
+    if jarvis_updater.est_plus_recente(CURRENT_VERSION, base):
+        base = CURRENT_VERSION
+    etat["version_suggeree"] = jarvis_updater.version_suivante(base)
+    return etat
+
+
+def _maj_enregistrer_config(data: dict) -> str:
+    """Enregistre dépôt / jeton / dossier source. Renvoie un message d'erreur ou ''."""
+    depot = jarvis_updater.normaliser_depot(str(data.get("depot", "")))
+    if depot:
+        if not jarvis_updater._RE_DEPOT.match(depot):
+            return "Dépôt invalide. Format attendu : pseudo/nom-du-depot"
+        jarvis_updater.ecrire_depot(depot)
+    jeton = str(data.get("jeton", "")).strip()
+    if jeton:
+        from dotenv import set_key
+        env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+        if not os.path.exists(env_path):
+            open(env_path, "a", encoding="utf-8").close()
+        set_key(env_path, "JARVIS_UPDATE_TOKEN", jeton, quote_mode="never")
+        os.environ["JARVIS_UPDATE_TOKEN"] = jeton
+    if "dossier_source" in data:
+        dossier = str(data.get("dossier_source", "")).strip().strip('"')
+        if dossier and not os.path.isfile(os.path.join(dossier, "main2.py")):
+            return f"Ce dossier ne contient pas main2.py : {dossier}"
+        _sauvegarder_config({"update_source_dir": dossier})
+    return ""
+
+
+async def _maj_publier(websocket, data: dict) -> None:
+    loop = asyncio.get_running_loop()
+
+    def _log(msg: str) -> None:
+        print(f"[UPDATE] {msg}")
+        asyncio.run_coroutine_threadsafe(
+            websocket.send(json.dumps({"type": "admin_update_progress", "msg": msg}, ensure_ascii=False)), loop)
+
+    global CURRENT_VERSION
+    try:
+        res = await asyncio.to_thread(
+            jarvis_updater.publier,
+            str(data.get("version", "")), str(data.get("changelog", "")), _maj_jeton(),
+            _maj_dossier_source(), None, _log)
+        CURRENT_VERSION = res["version"]
+        await websocket.send(json.dumps({"type": "admin_update_done", "success": True, **res}, ensure_ascii=False))
+    except jarvis_updater.UpdateError as e:
+        await websocket.send(json.dumps({"type": "admin_update_done", "success": False, "error": str(e)}, ensure_ascii=False))
+    except Exception as e:
+        await websocket.send(json.dumps({"type": "admin_update_done", "success": False,
+                                         "error": f"{type(e).__name__} : {e}"}, ensure_ascii=False))
+    await websocket.send(json.dumps(await asyncio.to_thread(_maj_etat_admin), ensure_ascii=False))
 
 def start_ia():
     threading.Thread(target=monitor_claps, daemon=True).start()
@@ -8609,23 +9320,43 @@ def main():
     # Liberer les ports si une instance precedente tourne encore
     liberer_port(8765)
     liberer_port(8080)
+    liberer_port(5173)  # Vite orphelin d'un lancement precedent
 
     # Lancer le serveur Frontend
     frontend_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
     frontend_process = None
     FRONTEND_URL = "http://localhost:5173"
 
-    def _port_ecoute(port, timeout=4.0):
-        """Retourne True si quelque chose ecoute sur le port donne."""
+    def _port_ecoute(port, timeout=4.0, process=None):
+        """Retourne True si quelque chose ecoute sur le port donne (IPv4 ou IPv6).
+        S'arrete plus tot si `process` s'est termine (echec de lancement)."""
         import socket
         debut = time.time()
         while time.time() - debut < timeout:
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
-                    return True
-            except (ConnectionRefusedError, OSError):
-                time.sleep(0.2)
+            for hote in ("127.0.0.1", "::1"):
+                try:
+                    with socket.create_connection((hote, port), timeout=0.3):
+                        return True
+                except (ConnectionRefusedError, OSError):
+                    pass
+            if process is not None and process.poll() is not None:
+                return False
+            time.sleep(0.2)
         return False
+
+    def _tuer_arbre(proc):
+        """Tue le processus ET ses enfants (npm -> node vite) pour ne pas laisser
+        un Vite orphelin qui bloquerait le port 5173 au prochain lancement."""
+        if proc is None:
+            return
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
     def _servir_dist_python(port=5173):
         """Sert le dossier dist/ avec le serveur HTTP Python (fallback sans npm)."""
@@ -8647,13 +9378,14 @@ def main():
                 ["npm", "run", "dev"], cwd=frontend_dir, shell=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
-            vite_ok = _port_ecoute(5173, timeout=5.0)
+            # Premier lancement : antivirus + cache Vite froid => peut depasser 5 s
+            vite_ok = _port_ecoute(5173, timeout=30.0, process=frontend_process)
             if vite_ok:
                 print("[JARVIS] Vite demarre avec succes sur localhost:5173")
             else:
                 print("[JARVIS] Vite n'a pas demarre (npm/vite absent ou erreur).")
                 if frontend_process:
-                    frontend_process.terminate()
+                    _tuer_arbre(frontend_process)
                     frontend_process = None
         except Exception as e:
             print(f"[JARVIS] Impossible de lancer Vite : {e}")
@@ -8672,6 +9404,8 @@ def main():
             else:
                 print("[JARVIS] Aucun dossier dist/ trouve. Interface non disponible.")
                 print("[JARVIS] Pour corriger : cd frontend && npm install && npm run build")
+
+    globals()["_FRONTEND_PROCESS"] = frontend_process  # pour l'arrêt d'urgence admin
 
     if not vite_ok:
         print("[JARVIS] ATTENTION : l'interface visuelle ne sera pas disponible.")

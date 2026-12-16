@@ -7,7 +7,7 @@
 ; ==========================================
 
 #define MyAppName "J.A.R.V.I.S"
-#define MyAppVersion "1.0"
+#define MyAppVersion "8.5"
 #define MyAppPublisher "Shadow"
 #define MyAppURL "https://www.shadow.fr"
 
@@ -212,12 +212,24 @@ end;
 
 function JsonEscape(const S: String): String;
 var
-  R: String;
+  I, C: Integer;
 begin
-  R := S;
-  StringChangeEx(R, '\', '\\', True);
-  StringChangeEx(R, '"', '\"', True);
-  Result := R;
+  // Sortie 100% ASCII : les accents (prenom, ville...) deviennent \uXXXX.
+  // Le fichier est donc lisible en UTF-8 quel que soit l'encodage d'ecriture
+  // (avant : ecrit en ANSI -> json.load echouait et la config etait ignoree).
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := Ord(S[I]);
+    if S[I] = '\' then
+      Result := Result + '\\'
+    else if S[I] = '"' then
+      Result := Result + '\"'
+    else if (C < 32) or (C > 126) then
+      Result := Result + Format('\u%.4x', [C])
+    else
+      Result := Result + S[I];
+  end;
 end;
 
 { ---------- Ecriture des reglages (avant install.bat) ---------- }
@@ -225,7 +237,7 @@ end;
 procedure WriteUserSettings;
 var
   TemplateA: AnsiString;
-  Template, Voice, Wake, EnvFile: String;
+  Template, Voice, Wake, EnvFile, Prenom: String;
   Lines: TArrayOfString;
 begin
   if SettingsWritten then
@@ -243,7 +255,10 @@ begin
 
   LoadStringFromFile(ExpandConstant('{app}\jarvis_config.example.json'), TemplateA);
   Template := String(TemplateA);
-  StringChangeEx(Template, '"user_name": ""', '"user_name": "' + JsonEscape(Trim(InfoPage.Values[0])) + '"', False);
+  Prenom := Trim(InfoPage.Values[0]);
+  if Length(Prenom) > 0 then
+    Prenom := Uppercase(Copy(Prenom, 1, 1)) + Copy(Prenom, 2, MaxInt);
+  StringChangeEx(Template, '"user_name": ""', '"user_name": "' + JsonEscape(Prenom) + '"', False);
   StringChangeEx(Template, '"user_age": ""', '"user_age": "' + JsonEscape(Trim(InfoPage.Values[1])) + '"', False);
   StringChangeEx(Template, '"user_city": ""', '"user_city": "' + JsonEscape(Trim(InfoPage.Values[2])) + '"', False);
   StringChangeEx(Template, '"wake_word": "jarvis"', '"wake_word": "' + JsonEscape(Wake) + '"', False);
@@ -268,7 +283,9 @@ begin
   EnvSetValue(Lines, 'HA_TOKEN', ServicesPage.Values[4]);
   EnvSetValue(Lines, 'SPOTIFY_MUSIQUE_URI', MusicPage.Values[0]);
   EnvSetValue(Lines, 'YOUTUBE_MUSIQUE_URL', MusicPage.Values[1]);
-  SaveStringsToFile(EnvFile, Lines, False);
+  // UTF-8 SANS BOM : SaveStringsToFile ecrivait en ANSI (cp1252) et le tiret
+  // de l'en-tete devenait l'octet 0x97 -> python-dotenv plantait au demarrage.
+  SaveStringsToUTF8FileWithoutBOM(EnvFile, Lines, False);
 
   SaveStringToFile(ExpandConstant('{app}\.installer_setup_done'), '1', False);
 end;

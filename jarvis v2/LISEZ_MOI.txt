@@ -1,0 +1,16 @@
+﻿J.A.R.V.I.S v2 (version 8.5)
+============================
+
+INSTALLER JARVIS (le plus simple) :
+  Double-cliquez sur JARVIS_Setup.exe et suivez les etapes.
+  Un raccourci JARVIS est cree sur le Bureau.
+
+INSTALLATION MANUELLE (pour les developpeurs) :
+  Lancez install.bat, puis DEMARRER_JARVIS.bat.
+
+MISES A JOUR :
+  Elles s'installent toutes seules au demarrage de JARVIS
+  (ou via le bandeau "Mise a jour disponible").
+
+Les cles API ne sont pas incluses : elles se renseignent pendant
+l'installation (ou dans le fichier .env, voir .env.example).

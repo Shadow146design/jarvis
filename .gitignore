@@ -36,12 +36,3 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
-
-# Launcher
-launcher/.build_venv/
-launcher/build/
-launcher/dist/
-launcher/*.spec
-.launcher_backup/
-.jarvis_launcher_state.json
-*.launcher_new

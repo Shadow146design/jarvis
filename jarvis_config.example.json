@@ -3,7 +3,7 @@
     "user_age": "",
     "custom_apps": [],
     "image_search_engine": "serpapi",
-    "mic_device_index": 1,
+    "mic_device_index": null,
     "user_city": "",
     "mic_dynamic_sensitivity": true,
     "mic_sensitivity": 300,
